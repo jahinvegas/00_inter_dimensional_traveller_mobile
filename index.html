@@ -1,0 +1,2317 @@
+<!DOCTYPE html>
+<!--
+  ╔══════════════════════════════════════════════════════════════════════╗
+  ║               DOC911 // INTER-DIMENSIONAL COMMAND                   ║
+  ║                    System v5.0  —  Full Build                       ║
+  ╠══════════════════════════════════════════════════════════════════════╣
+  ║  OVERVIEW                                                           ║
+  ║  Single-file HTML/CSS/JS website for DOC911, an inter-dimensional   ║
+  ║  traveller and music artist. No framework, no build step.           ║
+  ║  All audio is generated procedurally via the Web Audio API.         ║
+  ║                                                                     ║
+  ║  SECTIONS (in DOM order)                                            ║
+  ║  1. Boot Sequence     — CRT typewriter intro, skippable             ║
+  ║  2. Hero              — Animated brand title, WebGL particle vortex ║
+  ║  3. About / Chronicle — Identity card + location node cards         ║
+  ║  4. Console           — Drone engine controls, XY pad, telemetry    ║
+  ║  5. Step Sequencer    — 4×8 pattern grid with swing + voice select  ║
+  ║  6. Music Studio      — Procedural tracks, circular FFT visualizer  ║
+  ║  7. Gallery           — 8-plate photo grid with lightbox + checkout ║
+  ║  8. Dimensional Map   — Pannable canvas star map, 8 nodes/12 edges  ║
+  ║  9. Footer                                                          ║
+  ║                                                                     ║
+  ║  AUDIO GRAPH                                                        ║
+  ║  OscStack → WaveShaper → LowpassFilter → DroneGain                  ║
+  ║       └─→ SendGain → Convolver (reverb) ─→ ReverbWet ──┐            ║
+  ║  DroneGain → StereoPanner → DroneAnalyser → ReverbDry ──┤           ║
+  ║  ShimmerNoise → HighpassFilter → NoiseGain → ReverbDry ──┤          ║
+  ║  Sequencer notes → BiquadFilter → EnvGain → Convolver/Dry ──┤       ║
+  ║  MusicPlayer → StereoPanner → Convolver/Dry ──┤                     ║
+  ║  ReverbDry/Wet → MasterAnalyser → MasterGain → Destination         ║
+  ║                                                                     ║
+  ║  GLOBAL STATE (window.*) — bridge between isolated IIFEs            ║
+  ║  window._setParticleRMS(v)   Feed RMS to WebGL vortex               ║
+  ║  window._setTrailRMS(v)      Feed RMS to cursor trail               ║
+  ║                                                                     ║
+  ║  EXTERNAL DEPENDENCIES                                              ║
+  ║  • Tailwind CSS (CDN) — utility classes for layout only             ║
+  ║  • GSAP 3.12 (CDN)    — hero reveal, lightbox fades, engage anim    ║
+  ║  • Google Fonts       — Syne, Syne Mono, Unbounded                  ║
+  ║                                                                     ║
+  ║  CUSTOMISATION QUICK-REF                                            ║
+  ║  Colors      → :root CSS variables at top of <style>               ║
+  ║  Checkout URL → const CHECKOUT_REDIRECT_URL in openCheckout()       ║
+  ║  Gallery imgs → click "Upload Images" in the hero CTA               ║
+  ║  BPM/Swing   → seq-bpm-val / seq-swing controls in Sequencer        ║
+  ╚══════════════════════════════════════════════════════════════════════╝
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>DOC911 // Inter-Dimensional Command</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&amp;family=Syne+Mono&amp;family=Unbounded:wght@300;900&amp;display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#02020c;--cyan:#00f5e4;--purple:#c45bff;--gold:#f0b429;--surface:rgba(255,255,255,0.028);--border:rgba(255,255,255,0.06);--text:#e2eef8;--muted:#5a6a7e;}
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+    html,body{height:100%;}
+    body{font-family:'Syne',sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;overflow-x:hidden;cursor:none;}
+
+    /* CURSOR */
+    #cursor{position:fixed;pointer-events:none;z-index:9999;mix-blend-mode:difference;}
+    #cursor-dot{width:8px;height:8px;background:white;border-radius:50%;transform:translate(-50%,-50%);}
+    #cursor-ring{position:fixed;pointer-events:none;z-index:9998;width:40px;height:40px;border:1px solid rgba(255,255,255,0.3);border-radius:50%;transform:translate(-50%,-50%);transition:all .18s cubic-bezier(.17,.67,.52,.98);}
+    body:has(button:hover) #cursor-ring,body:has(a:hover) #cursor-ring{width:60px;height:60px;border-color:var(--cyan);opacity:.7;}
+    @media(hover:none){#cursor,#cursor-ring,#cursor-trail-canvas{display:none!important;}body{cursor:auto;}}
+
+    /* SCANLINES + GRAIN */
+    body::before{content:'';position:fixed;inset:0;z-index:1;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.04) 2px,rgba(0,0,0,0.04) 4px);pointer-events:none;}
+    body::after{content:'';position:fixed;inset:0;z-index:2;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");pointer-events:none;opacity:.4;}
+
+    /* === ENHANCEMENT 1: BOOT SCREEN === */
+    #boot{position:fixed;inset:0;z-index:8000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:48px;}
+    #boot-term{font-family:'Syne Mono',monospace;font-size:clamp(.7rem,1.3vw,.9rem);color:#00f5e4;line-height:2.1;max-width:680px;width:100%;text-shadow:0 0 8px rgba(0,245,228,0.5);}
+    #boot-caret{display:inline-block;width:9px;height:1em;background:#00f5e4;vertical-align:text-bottom;animation:caret-blink .65s step-end infinite;}
+    @keyframes caret-blink{0%,100%{opacity:1}50%{opacity:0}}
+    #boot-skip{position:absolute;bottom:32px;right:40px;font-family:'Syne Mono',monospace;font-size:.62rem;letter-spacing:.2em;color:rgba(0,245,228,0.35);background:none;border:none;cursor:pointer;text-transform:uppercase;transition:color .2s;}
+    #boot-skip:hover{color:var(--cyan);}
+    #boot-scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,245,228,0.015) 2px,rgba(0,245,228,0.015) 4px);animation:boot-flicker .09s infinite;}
+    @keyframes boot-flicker{0%{opacity:.88}50%{opacity:1}100%{opacity:.93}}
+    .bl-ok{color:rgba(0,245,228,0.5);}
+    .bl-warn{color:#f0b429;}
+    .bl-bright{color:#fff;font-weight:700;letter-spacing:.05em;}
+
+    /* === ENHANCEMENT 2: WebGL PARTICLE CANVAS === */
+    #particle-canvas{position:fixed;inset:0;z-index:0;pointer-events:none;}
+
+    /* STARS */
+    #stars{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;}
+    .star{position:absolute;background:white;border-radius:50%;animation:twinkle var(--dur,4s) ease-in-out infinite var(--delay,0s);}
+    @keyframes twinkle{0%,100%{opacity:0}50%{opacity:var(--op,0.6)}}
+
+    /* NAV */
+    nav{position:fixed;top:0;left:0;right:0;z-index:100;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid transparent;transition:border-color .3s,background .3s;}
+    nav.scrolled{background:rgba(2,2,12,0.88);backdrop-filter:blur(20px);border-color:var(--border);}
+    .nav-logo{font-family:'Unbounded',sans-serif;font-weight:900;font-size:1.1rem;letter-spacing:-.02em;}
+    .nav-logo span{color:var(--cyan);}
+    .nav-links{display:flex;gap:32px;}
+    .nav-links a{font-family:'Syne Mono',monospace;font-size:.7rem;letter-spacing:.15em;color:var(--muted);text-decoration:none;text-transform:uppercase;transition:color .2s;}
+    .nav-links a:hover{color:var(--cyan);}
+    .nav-status{font-family:'Syne Mono',monospace;font-size:.68rem;letter-spacing:.12em;color:var(--muted);display:flex;align-items:center;gap:8px;}
+    /* Hamburger */
+    #nav-hamburger{display:none;flex-direction:column;gap:5px;cursor:pointer;padding:6px;background:none;border:none;z-index:200;}
+    #nav-hamburger span{display:block;width:22px;height:2px;background:var(--text);border-radius:2px;transition:all .25s;}
+    #nav-hamburger.open span:nth-child(1){transform:translateY(7px) rotate(45deg);}
+    #nav-hamburger.open span:nth-child(2){opacity:0;}
+    #nav-hamburger.open span:nth-child(3){transform:translateY(-7px) rotate(-45deg);}
+    @media(max-width:768px){
+      nav{padding:14px 18px;}
+      #nav-hamburger{display:flex;}
+      .nav-links{
+        display:none;flex-direction:column;gap:0;
+        position:fixed;top:0;left:0;right:0;bottom:0;
+        background:rgba(2,2,12,0.97);backdrop-filter:blur(20px);
+        align-items:center;justify-content:center;z-index:150;
+      }
+      .nav-links.open{display:flex;}
+      .nav-links a{font-size:1.1rem;padding:16px 0;letter-spacing:.2em;border-bottom:1px solid var(--border);width:200px;text-align:center;}
+      .nav-status{display:none;}
+    }
+    .pulse-dot{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:pulse-fade 2s ease-in-out infinite;}
+    .pulse-dot.active{background:var(--cyan);box-shadow:0 0 8px var(--cyan);}
+    @keyframes pulse-fade{0%,100%{opacity:1}50%{opacity:.3}}
+    .ctrl-meter{width:64px;height:5px;border-radius:3px;background:rgba(255,255,255,0.06);overflow:hidden;display:inline-block;vertical-align:middle;margin-left:8px;}
+    .ctrl-meter .fill{height:100%;width:0%;background:linear-gradient(90deg,var(--cyan),var(--purple));transition:width .08s linear;border-radius:3px;}
+
+    /* GLASS PANEL */
+    .panel{background:var(--surface);border:1px solid var(--border);border-radius:16px;backdrop-filter:blur(16px);position:relative;overflow:hidden;}
+    .panel::before{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(135deg,rgba(255,255,255,0.025) 0%,transparent 60%);pointer-events:none;}
+
+    .electric{background:linear-gradient(110deg,var(--cyan) 0%,var(--purple) 50%,var(--gold) 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+    .mono{font-family:'Syne Mono',monospace;}
+    .section-label{font-family:'Syne Mono',monospace;font-size:.63rem;letter-spacing:.25em;text-transform:uppercase;color:var(--cyan);opacity:.7;display:flex;align-items:center;gap:10px;}
+    .section-label::before{content:'';display:block;width:28px;height:1px;background:var(--cyan);opacity:.5;}
+    .section-title{font-family:'Unbounded',sans-serif;font-weight:900;font-size:clamp(2rem,4vw,3.2rem);letter-spacing:-.03em;line-height:1.05;}
+
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-family:'Syne Mono',monospace;font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;padding:11px 22px;border-radius:10px;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text);transition:all .2s;position:relative;overflow:hidden;}
+    .btn::after{content:'';position:absolute;inset:0;background:var(--cyan);opacity:0;transition:opacity .2s;border-radius:inherit;}
+    .btn:hover::after{opacity:.06;}
+    .btn:hover{border-color:rgba(0,245,228,0.25);color:white;}
+    .btn:active{transform:translateY(1px);}
+    .btn-primary{border-color:rgba(0,245,228,0.4);background:rgba(0,245,228,0.04);}
+    .btn-primary:hover{background:rgba(0,245,228,0.1);}
+
+    /* HERO */
+    #hero{min-height:100vh;position:relative;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:120px 16px 80px;will-change:transform;}
+    .coord-grid{position:absolute;inset:0;pointer-events:none;opacity:.03;background-image:linear-gradient(var(--border) 1px,transparent 1px),linear-gradient(90deg,var(--border) 1px,transparent 1px);background-size:80px 80px;}
+    .hero-badge{display:inline-flex;align-items:center;gap:8px;padding:6px 16px 6px 8px;border-radius:100px;border:1px solid rgba(0,245,228,0.2);background:rgba(0,245,228,0.04);}
+    .hero-badge-dot{width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 12px var(--cyan);}
+    .hero-badge span{font-family:'Syne Mono',monospace;font-size:.66rem;letter-spacing:.15em;text-transform:uppercase;color:rgba(0,245,228,.85);}
+    #main-brand{font-family:'Unbounded',sans-serif;font-weight:900;font-size:clamp(80px,16vw,200px);line-height:.92;letter-spacing:-.04em;text-align:center;opacity:0;position:relative;}
+    #main-brand .doc{color:white;}
+    #main-brand .nine{color:var(--cyan);text-shadow:0 0 80px rgba(0,245,228,0.4),0 0 200px rgba(0,245,228,0.15);}
+    #main-brand .one{color:white;}
+    #main-brand::before,#main-brand::after{content:attr(data-text);position:absolute;inset:0;font-family:inherit;font-weight:inherit;font-size:inherit;text-align:center;letter-spacing:inherit;}
+    #main-brand::before{color:var(--cyan);clip-path:polygon(0 0,100% 0,100% 45%,0 45%);transform:translateX(-2px);animation:glitch-a 5s infinite;opacity:.25;}
+    #main-brand::after{color:var(--purple);clip-path:polygon(0 60%,100% 60%,100% 100%,0 100%);transform:translateX(2px);animation:glitch-b 5s infinite;opacity:.2;}
+    @keyframes glitch-a{0%,94%,96%,100%{transform:translateX(-2px)}95%{transform:translateX(-6px) scaleX(1.01)}}
+    @keyframes glitch-b{0%,94%,96%,100%{transform:translateX(2px)}95%{transform:translateX(6px) scaleX(1.01)}}
+    #sub-brand{font-family:'Syne Mono',monospace;font-size:clamp(.75rem,1.8vw,1.05rem);letter-spacing:.3em;text-transform:uppercase;color:var(--muted);text-align:center;margin-top:24px;opacity:0;}
+    #hero-cta{margin-top:48px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center;opacity:0;}
+    .scroll-line{width:1px;height:44px;background:linear-gradient(to bottom,var(--cyan),transparent);animation:scroll-p 2s ease-in-out infinite;}
+    @keyframes scroll-p{0%,100%{opacity:.3;transform:scaleY(1)}50%{opacity:1;transform:scaleY(1.2)}}
+
+    /* SECTIONS */
+    #about,#console-section,#music,#portfolio,#dimmap-section{padding:120px 48px;max-width:1400px;margin:0 auto;position:relative;z-index:10;}
+    @media(max-width:768px){
+      #about,#console-section,#music,#portfolio,#dimmap-section{padding:80px 16px 60px;}
+      #sequencer-section{padding:60px 16px 80px;}
+      footer{padding:40px 16px;}
+      .footer-inner{flex-direction:column;gap:16px;text-align:center;}
+    }
+    #dimmap-section{padding-top:80px;}
+
+    .identity-card{background:linear-gradient(135deg,rgba(0,245,228,0.06) 0%,rgba(196,91,255,0.04) 100%);border:1px solid rgba(0,245,228,0.12);border-radius:20px;padding:36px;position:relative;overflow:hidden;}
+    .identity-card::after{content:'';position:absolute;top:-60px;right:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(0,245,228,0.12),transparent 70%);pointer-events:none;}
+    .identity-avatar{width:80px;height:80px;border-radius:16px;background:linear-gradient(135deg,var(--cyan),var(--purple));display:flex;align-items:center;justify-content:center;margin-bottom:24px;font-family:'Unbounded',sans-serif;font-size:1.4rem;font-weight:900;color:#000;}
+    .node-card{border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:20px 24px;transition:all .3s cubic-bezier(.17,.67,.52,.98);cursor:pointer;}
+    .node-card:hover{border-color:rgba(0,245,228,0.2);transform:translateY(-4px);box-shadow:0 20px 60px rgba(0,0,0,0.4),0 0 0 1px rgba(0,245,228,0.08);}
+    .node-icon{width:48px;height:48px;border-radius:12px;margin-bottom:12px;}
+    .icon-cyan{background:linear-gradient(135deg,rgba(0,245,228,0.2),rgba(0,245,228,0.05));border:1px solid rgba(0,245,228,0.15);}
+    .icon-purple{background:linear-gradient(135deg,rgba(196,91,255,0.2),rgba(196,91,255,0.05));border:1px solid rgba(196,91,255,0.15);}
+    .icon-teal{background:linear-gradient(135deg,rgba(52,211,153,0.2),rgba(52,211,153,0.05));border:1px solid rgba(52,211,153,0.15);}
+
+    /* CONSOLE */
+    .lever-track{width:88px;height:200px;background:linear-gradient(180deg,#020812,#030d1a);border-radius:14px;padding:12px;display:flex;align-items:flex-start;justify-content:center;border:1px solid var(--border);box-shadow:inset 0 -8px 24px rgba(0,0,0,0.7);}
+    .lever-knob{width:64px;height:64px;background:linear-gradient(145deg,#00f5e4,#c45bff);border-radius:12px;display:flex;align-items:center;justify-content:center;color:#000;cursor:grab;user-select:none;box-shadow:0 8px 32px rgba(0,245,228,0.25),0 2px 0 rgba(255,255,255,0.15) inset;font-family:'Syne Mono',monospace;font-size:.8rem;font-weight:700;}
+    .gauge-svg{filter:drop-shadow(0 0 24px rgba(0,245,228,0.12));}
+    .meter-canvas{width:100%;height:26px;border-radius:6px;display:block;}
+    .tele-box{background:rgba(0,0,0,0.2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;}
+    .tele-label{font-family:'Syne Mono',monospace;font-size:.56rem;letter-spacing:.2em;text-transform:uppercase;margin-bottom:4px;}
+    .tele-value{font-family:'Unbounded',sans-serif;font-weight:300;font-size:1.2rem;line-height:1;}
+    input[type=range]{appearance:none;background:rgba(255,255,255,0.06);height:4px;border-radius:4px;outline:none;}
+    input[type=range]::-webkit-slider-thumb{appearance:none;width:15px;height:15px;border-radius:50%;background:white;cursor:pointer;box-shadow:0 0 8px rgba(0,245,228,0.4);}
+    #eventLog{height:108px;overflow-y:auto;background:rgba(0,0,0,0.3);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-family:'Syne Mono',monospace;font-size:.7rem;color:rgba(0,245,228,0.7);line-height:1.7;}
+    #eventLog::-webkit-scrollbar{width:3px;}
+    #eventLog::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.1);border-radius:2px;}
+
+    /* === ENHANCEMENT 4: XY PAD === */
+    #xy-pad-canvas{border-radius:12px;cursor:crosshair;display:block;border:1px solid var(--border);background:rgba(0,0,0,0.35);width:100%;height:150px;}
+
+    /* MUSIC */
+    .player-grid{display:grid;grid-template-columns:1fr 380px;gap:24px;align-items:start;}
+    @media(max-width:980px){.player-grid{grid-template-columns:1fr;}}
+    .play-btn{width:48px;height:48px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;}
+    .play-btn-lg{width:60px;height:60px;border-radius:14px;font-size:1.2rem;}
+    .playlist-item{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-radius:10px;border:1px solid transparent;transition:all .2s;cursor:pointer;}
+    .playlist-item:hover{border-color:var(--border);background:var(--surface);}
+    .playlist-item.active{border-color:rgba(0,245,228,0.2);background:rgba(0,245,228,0.04);}
+    #wavePreview{width:100%;height:72px;border-radius:8px;display:block;background:rgba(0,0,0,0.2);}
+    /* === ENHANCEMENT 3: CIRCULAR FFT === */
+    #visualizer{width:100%;height:260px;border-radius:12px;display:block;background:rgba(0,0,0,0.15);}
+
+    /* GALLERY */
+    .gallery-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;}
+    @media(max-width:1100px){.gallery-grid{grid-template-columns:repeat(3,1fr);}}
+    @media(max-width:720px){.gallery-grid{grid-template-columns:repeat(2,1fr);}}
+    @media(max-width:480px){.gallery-grid{grid-template-columns:1fr;}}
+    .photo-card{position:relative;overflow:hidden;border-radius:14px;cursor:zoom-in;aspect-ratio:3/4;border:1px solid var(--border);transition:transform .4s cubic-bezier(.17,.67,.52,.98),box-shadow .4s;}
+    .photo-card img{width:100%;height:100%;object-fit:cover;transition:transform .5s cubic-bezier(.17,.67,.52,.98);display:block;}
+    .photo-card:hover{transform:translateY(-8px) scale(1.02);box-shadow:0 24px 80px rgba(0,0,0,0.6),0 0 0 1px rgba(0,245,228,0.1);}
+    .photo-card:hover img{transform:scale(1.08);}
+    .photo-card::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(2,2,12,0.7) 0%,transparent 50%);}
+    .photo-caption{position:absolute;bottom:0;left:0;right:0;z-index:2;padding:18px 14px;}
+    .photo-caption strong{font-size:.88rem;display:block;}
+    .photo-caption small{font-family:'Syne Mono',monospace;font-size:.62rem;color:var(--muted);}
+
+    /* === ENHANCEMENT 6: DIMENSIONAL MAP === */
+    #dimmap-canvas{width:100%;height:520px;border-radius:14px;display:block;cursor:grab;border:1px solid var(--border);background:rgba(2,2,12,0.9);}
+    #dimmap-canvas:active{cursor:grabbing;}
+    @media(max-width:600px){#dimmap-canvas{height:340px;}}
+    .map-tooltip{position:absolute;background:rgba(2,2,12,0.94);border:1px solid rgba(0,245,228,0.2);border-radius:10px;padding:10px 14px;font-family:'Syne Mono',monospace;font-size:.7rem;pointer-events:none;z-index:200;min-width:155px;backdrop-filter:blur(10px);display:none;}
+
+    /* LIGHTBOX */
+    .lb-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.88);backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;z-index:2000;padding:24px;}
+    .lb-content{width:min(1100px,96%);max-height:92vh;overflow:auto;border-radius:20px;background:linear-gradient(180deg,#070b14,#09101a);border:1px solid var(--border);padding:24px;}
+    .co-modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:3000;background:rgba(0,0,0,0.7);backdrop-filter:blur(12px);}
+    .co-panel{width:min(520px,96%);background:linear-gradient(180deg,#07101f,#0c131e);padding:24px;border-radius:16px;border:1px solid var(--border);}
+
+    footer{padding:60px 48px;border-top:1px solid var(--border);position:relative;z-index:10;}
+    .footer-inner{max-width:1400px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;}
+    .sec-div{max-width:1400px;margin:0 auto;height:1px;background:linear-gradient(90deg,transparent,var(--border) 20%,var(--border) 80%,transparent);position:relative;z-index:10;}
+    .coords{font-family:'Syne Mono',monospace;font-size:.56rem;letter-spacing:.14em;color:rgba(255,255,255,0.1);}
+
+    /* === ENHANCEMENT 2: PARALLAX === */
+    .fade-up{opacity:0;transform:translateY(24px);transition:opacity .7s ease,transform .7s ease;}
+    .fade-up.visible{opacity:1;transform:none;}
+    /* === CURSOR TRAIL === */
+    #cursor-trail-canvas{width:100%;height:100%;}
+
+
+    /* === SEQUENCER === */
+    #sequencer-section{padding:80px 48px 120px;max-width:1400px;margin:0 auto;position:relative;z-index:10;}
+    @media(max-width:600px){
+      #seq-grid-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+      #seq-grid-wrap > div{min-width:520px;}
+      .seq-grid{gap:5px;}
+      .seq-cell{border-radius:7px;}
+      .seq-viz-row{grid-template-columns:1fr!important;}
+    }
+    .seq-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;}
+    .seq-row{display:contents;}
+    .seq-cell{
+      aspect-ratio:1;border-radius:10px;border:1px solid var(--border);
+      background:var(--surface);cursor:pointer;position:relative;
+      transition:border-color .15s,transform .08s;overflow:hidden;
+    }
+    .seq-cell::before{content:'';position:absolute;inset:0;border-radius:inherit;
+      background:linear-gradient(135deg,rgba(255,255,255,0.04),transparent);pointer-events:none;}
+    .seq-cell.active{
+      background:rgba(0,245,228,0.12);
+      border-color:rgba(0,245,228,0.5);
+      box-shadow:0 0 18px rgba(0,245,228,0.15), inset 0 0 12px rgba(0,245,228,0.06);
+    }
+    .seq-cell.playing{
+      background:rgba(0,245,228,0.28) !important;
+      border-color:var(--cyan) !important;
+      box-shadow:0 0 32px rgba(0,245,228,0.4), inset 0 0 20px rgba(0,245,228,0.15) !important;
+      transform:scale(0.93);
+    }
+    .seq-cell.active.playing{
+      background:rgba(196,91,255,0.35) !important;
+      border-color:var(--purple) !important;
+      box-shadow:0 0 32px rgba(196,91,255,0.5) !important;
+    }
+    .seq-cell-pitch{
+      position:absolute;bottom:5px;left:0;right:0;text-align:center;
+      font-family:'Syne Mono',monospace;font-size:.52rem;color:rgba(0,245,228,0.5);
+      letter-spacing:.05em;pointer-events:none;transition:color .15s;
+    }
+    .seq-cell.active .seq-cell-pitch{color:rgba(0,245,228,0.9);}
+    .seq-step-indicator{
+      width:6px;height:6px;border-radius:50%;background:var(--border);
+      margin:0 auto 6px;pointer-events:none;transition:background .08s;
+    }
+    .seq-step-indicator.lit{background:var(--cyan);box-shadow:0 0 6px var(--cyan);}
+
+    .seq-row-label{
+      display:flex;align-items:center;justify-content:flex-end;padding-right:10px;
+      font-family:'Syne Mono',monospace;font-size:.6rem;color:var(--muted);
+      letter-spacing:.1em;white-space:nowrap;
+    }
+    .seq-pitch-selector{
+      width:100%;background:rgba(0,0,0,0.3);border:1px solid var(--border);
+      border-radius:8px;padding:5px 8px;font-family:'Syne Mono',monospace;
+      font-size:.62rem;color:var(--cyan);appearance:none;cursor:pointer;
+      transition:border-color .2s;
+    }
+    .seq-pitch-selector:hover{border-color:rgba(0,245,228,0.3);}
+    .seq-waveform-btn{
+      width:32px;height:32px;border-radius:8px;border:1px solid var(--border);
+      background:var(--surface);font-size:.7rem;cursor:pointer;
+      color:var(--muted);transition:all .15s;display:flex;align-items:center;justify-content:center;
+    }
+    .seq-waveform-btn.sel{border-color:rgba(0,245,228,0.4);color:var(--cyan);background:rgba(0,245,228,0.06);}
+    .seq-transport-btn{
+      display:inline-flex;align-items:center;justify-content:center;gap:7px;
+      font-family:'Syne Mono',monospace;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;
+      padding:10px 20px;border-radius:10px;cursor:pointer;border:1px solid var(--border);
+      background:var(--surface);color:var(--text);transition:all .2s;position:relative;overflow:hidden;
+    }
+    .seq-transport-btn.play-active{
+      border-color:rgba(0,245,228,0.45);background:rgba(0,245,228,0.06);color:var(--cyan);
+    }
+    .seq-bpm-display{
+      font-family:'Unbounded',sans-serif;font-size:1.8rem;font-weight:900;
+      line-height:1;color:white;min-width:60px;text-align:center;
+    }
+    .seq-canvas-wrap{border-radius:10px;overflow:hidden;border:1px solid var(--border);}
+    #seq-viz{width:100%;height:60px;display:block;background:rgba(0,0,0,0.2);}
+    /* Select controls — separate from .btn to avoid overflow:hidden clipping the dropdown */
+    .sel{
+      font-family:'Syne Mono',monospace;font-size:.66rem;letter-spacing:.08em;
+      text-transform:uppercase;padding:8px 28px 8px 10px;border-radius:8px;
+      border:1px solid var(--border);background:rgba(0,0,0,0.4);color:var(--text);
+      cursor:pointer;outline:none;
+      appearance:none;-webkit-appearance:none;
+      /* Safe encoded SVG chevron — no unescaped < > in the attribute */
+      background-image:url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%226%22%3E%3Cpath%20d%3D%22M0%200l5%206%205-6z%22%20fill%3D%22%235a6a7e%22%2F%3E%3C%2Fsvg%3E");
+      background-repeat:no-repeat;background-position:right 8px center;
+      appearance:none;-webkit-appearance:none;
+      transition:border-color .2s,background-color .2s;
+      /* NO overflow:hidden — lets the native dropdown open freely */
+    }
+    .sel:hover{border-color:rgba(0,245,228,0.35);background-color:rgba(0,0,0,0.6);}
+    .sel:focus{border-color:rgba(0,245,228,0.5);outline:none;}
+    .sel option{background:#0a0f1a;color:var(--text);}
+
+  </style>
+</head>
+<body>
+
+<!-- CURSOR -->
+<div id="cursor"><div id="cursor-dot"></div></div>
+<div id="cursor-ring"></div>
+
+<!-- CURSOR TRAIL CANVAS -->
+<canvas id="cursor-trail-canvas" aria-hidden="true" style="position:fixed;inset:0;z-index:9997;pointer-events:none;"></canvas>
+
+<!-- ENHANCEMENT 1: BOOT SCREEN -->
+<div id="boot">
+  <div id="boot-scan"></div>
+  <pre id="boot-term"><span id="boot-caret"></span></pre>
+  <button id="boot-skip">Skip →</button>
+</div>
+
+<!-- ENHANCEMENT 1: WebGL PARTICLE VORTEX -->
+<canvas id="particle-canvas" aria-hidden="true"></canvas>
+
+<!-- STARS (parallax layer) -->
+<div id="stars" aria-hidden="true"></div>
+
+<!-- NAV -->
+<nav id="navbar">
+  <div class="nav-logo">DOC<span>911</span></div>
+  <button id="nav-hamburger" aria-label="Toggle menu" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <div class="nav-links" id="nav-links-menu">
+    <a href="#about">Chronicle</a>
+    <a href="#console-section">Console</a>
+    <a href="#music">Studio</a>
+    <a href="#portfolio">Gallery</a>
+    <a href="#dimmap-section">Dimensions</a>
+  </div>
+  <div class="nav-status">
+    <div class="pulse-dot" id="navDot"></div>
+    <span id="sysState" class="mono" style="font-size:.66rem;">Dormant</span>
+    <span class="ctrl-meter" id="masterControlMeter"><span class="fill"></span></span>
+  </div>
+</nav>
+
+<!-- HERO -->
+<header id="hero">
+  <div class="coord-grid"></div>
+  <div style="position:relative;z-index:1;text-align:center;width:100%;">
+    <div style="margin-bottom:24px;" class="fade-up">
+      <div class="hero-badge"><div class="hero-badge-dot"></div><span>Inter-Dimensional Traveller</span></div>
+    </div>
+    <h1 id="main-brand" data-text="DOC911">
+      <span class="doc">DOC</span><span class="nine">9</span><span class="one">11</span>
+    </h1>
+    <p id="sub-brand">Traveller &nbsp;•&nbsp; Artist &nbsp;•&nbsp; Dimensional Architect</p>
+    <div id="hero-cta">
+      <button id="jumpBtn" class="btn btn-primary">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        Initiate Dimensional Jump
+      </button>
+      <button id="uploadImagesBtn" class="btn">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Upload Images
+      </button>
+      <input id="imageUploader" type="file" accept="image/*" multiple style="display:none"/>
+    </div>
+    <div style="position:absolute;bottom:40px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;opacity:.4;">
+      <div class="scroll-line"></div>
+      <span style="font-family:'Syne Mono',monospace;font-size:.58rem;letter-spacing:.2em;text-transform:uppercase;">Scroll</span>
+    </div>
+  </div>
+</header>
+
+<!-- ABOUT -->
+<div class="sec-div"></div>
+<section id="about">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-8 items-start">
+    <div class="col-span-1 fade-up">
+      <div class="identity-card">
+        <div class="identity-avatar">D9</div>
+        <div class="section-label" style="margin-bottom:14px;">Identity</div>
+        <div class="section-title electric" style="font-size:2.3rem;margin-bottom:8px;">DOC911</div>
+        <div class="mono" style="font-size:.82rem;color:var(--muted);letter-spacing:.1em;margin-bottom:18px;">Inter-Dimensional Traveller</div>
+        <p style="color:rgba(226,238,248,0.65);font-size:.88rem;line-height:1.75;">DOC911 navigates the seams between realities — collecting sound, light, and impressions from dimensions beyond naming.</p>
+        <div style="margin-top:22px;display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="logBtn" class="btn">Read Logbook</button>
+          <button id="bio-toggle" class="btn">Expand Story</button>
+        </div>
+      </div>
+    </div>
+    <div class="col-span-2 space-y-6 fade-up" style="transition-delay:.1s">
+      <div class="panel p-8">
+        <div class="section-label" style="margin-bottom:14px;">Chronicles</div>
+        <h2 class="section-title" style="margin-bottom:12px;">The Traveller's<br><span class="electric">Chronicle</span></h2>
+        <p style="color:rgba(226,238,248,0.6);font-size:.93rem;line-height:1.8;">Born between the seams of two dying constellations, DOC911 learned to map the intangible — to transmit signals from places with no coordinates, no gravity, no language.</p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <article class="node-card preview-trigger" tabindex="0" data-preview="0">
+          <div class="node-icon icon-cyan"></div>
+          <h3 style="font-size:.92rem;font-weight:700;margin-bottom:6px;">Nebula Market — Lumen District</h3>
+          <p style="font-size:.78rem;color:var(--muted);line-height:1.6;">Found instruments that hum like rain on microglass.</p>
+        </article>
+        <article class="node-card preview-trigger" tabindex="0" data-preview="1">
+          <div class="node-icon icon-purple"></div>
+          <h3 style="font-size:.92rem;font-weight:700;margin-bottom:6px;">Glass Sea — Dimension V.12</h3>
+          <p style="font-size:.78rem;color:var(--muted);line-height:1.6;">Captured light-songs reflected across a crystalline tide.</p>
+        </article>
+        <article class="node-card preview-trigger" tabindex="0" data-preview="2">
+          <div class="node-icon icon-teal"></div>
+          <h3 style="font-size:.92rem;font-weight:700;margin-bottom:6px;">Ashfall Archives — Ruins of Oru</h3>
+          <p style="font-size:.78rem;color:var(--muted);line-height:1.6;">Recovered photographic plates with interleaved poetry.</p>
+        </article>
+      </div>
+      <div id="expanded-bio" class="panel p-8 hidden" aria-hidden="true">
+        <h4 style="font-size:1.05rem;font-weight:700;margin-bottom:12px;">Expanded Logbook</h4>
+        <p style="color:rgba(226,238,248,0.6);font-size:.88rem;line-height:1.8;">The full chronicle of DOC911's inter-dimensional travels — each entry a memory plate, each a coordinate locked in photographic emulsion and sonic memory...</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CONSOLE -->
+<div class="sec-div"></div>
+<section id="console-section">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:52px;" class="fade-up">
+    <div>
+      <div class="section-label" style="margin-bottom:12px;">Navigation Systems</div>
+      <h2 class="section-title">Control Console<br><span class="electric">Dimensional NAV</span></h2>
+    </div>
+    <div class="mono" style="font-size:.72rem;color:var(--muted);text-align:right;">Realtime Telemetry<br>Spatialized Audio</div>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+
+    <!-- Col 1: Lever + XY Pad -->
+    <div class="panel p-6 fade-up" style="transition-delay:.1s">
+      <div style="font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin-bottom:18px;color:rgba(226,238,248,.7);">Manual Controls</div>
+      <div style="display:flex;align-items:flex-start;gap:20px;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <div class="mono" style="font-size:.58rem;color:var(--muted);">STABILITY <span class="ctrl-meter" id="leverMeter"><span class="fill"></span></span></div>
+          <div id="lever-track" class="lever-track">
+            <div id="lever-knob" class="lever-knob" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">50</div>
+          </div>
+        </div>
+        <div style="flex:1;display:flex;flex-direction:column;gap:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div><div class="mono" style="font-size:.58rem;color:var(--muted);">Power</div><div style="font-size:.82rem;font-weight:600;">Audio Engine</div></div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button id="powerToggle" class="btn" aria-pressed="false" style="padding:7px 14px;font-size:.62rem;">OFF</button>
+              <span class="ctrl-meter" id="powerMeter"><span class="fill"></span></span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <div><div class="mono" style="font-size:.58rem;color:var(--muted);">Pulse</div><div style="font-size:.82rem;font-weight:600;">Phase Mode</div></div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button id="pulseToggle" class="btn" aria-pressed="false" style="padding:7px 14px;font-size:.62rem;">OFF</button>
+              <span class="ctrl-meter" id="pulseMeter"><span class="fill"></span></span>
+            </div>
+          </div>
+          <div><div class="mono" style="font-size:.58rem;color:var(--muted);margin-bottom:6px;">Frequency</div><input id="freqInput" type="range" min="0" max="100" value="50" style="width:100%;"></div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <span class="mono" style="font-size:.58rem;color:var(--muted);">LFO</span>
+            <select class="sel" id="lfoShape">
+              <option value="sine">Sine</option><option value="triangle">Triangle</option><option value="square">Square</option><option value="sawtooth">Sawtooth</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;"><span class="mono" style="font-size:.58rem;color:var(--muted);white-space:nowrap;">LFO Hz</span><input id="lfoSpeed" type="range" min="0.05" max="6" step="0.05" value="0.25" style="flex:1;"></div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <span class="mono" style="font-size:.58rem;color:var(--muted);">Reverb</span>
+            <select class="sel" id="reverbPreset">
+              <option value="small">Small Room</option><option value="hall">Hall</option><option value="cathedral">Cathedral</option><option value="alien">Alien Plate</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <span class="mono" style="font-size:.58rem;color:var(--muted);">Panner</span>
+            <select class="sel" id="pannerAutomation">
+              <option value="off">Off</option><option value="slow">Slow</option><option value="orbit">Orbit</option><option value="random">Random</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- ENHANCEMENT 4: XY PAD -->
+      <div style="margin-top:18px;">
+        <div class="mono" style="font-size:.58rem;color:var(--muted);letter-spacing:.1em;margin-bottom:8px;">XY SYNTH PAD — CUTOFF (X) / RESONANCE Q (Y)</div>
+        <canvas id="xy-pad-canvas" width="300" height="150"></canvas>
+        <div style="display:flex;justify-content:space-between;margin-top:5px;">
+          <span class="mono" style="font-size:.55rem;color:var(--muted);">Cutoff Lo</span>
+          <span id="xy-readout" class="mono" style="font-size:.55rem;color:var(--cyan);">X:50 Y:50</span>
+          <span class="mono" style="font-size:.55rem;color:var(--muted);">Cutoff Hi</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Col 2: Gauge -->
+    <div class="panel p-6 fade-up" style="transition-delay:.2s;display:flex;flex-direction:column;align-items:center;">
+      <div style="font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;margin-bottom:18px;color:rgba(226,238,248,.7);align-self:flex-start;">Dimensional Stability</div>
+      <div style="position:relative;width:200px;height:200px;">
+        <svg class="gauge-svg" width="200" height="200" viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="44" stroke="rgba(255,255,255,0.05)" stroke-width="10" fill="none"/>
+          <circle id="gauge-arc" cx="60" cy="60" r="44" stroke="url(#gGrad)" stroke-width="10" stroke-linecap="round" fill="none" stroke-dasharray="276.46" stroke-dashoffset="138.23"/>
+          <defs><linearGradient id="gGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#00f5e4"/><stop offset="100%" stop-color="#c45bff"/></linearGradient></defs>
+        </svg>
+        <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+          <div class="mono" style="font-size:.58rem;color:var(--cyan);letter-spacing:.15em;text-transform:uppercase;">Stability</div>
+          <div id="stabilityValue" class="electric" style="font-family:'Unbounded',sans-serif;font-size:2.1rem;font-weight:900;line-height:1;">50</div>
+          <div id="stabilityState" class="mono" style="font-size:.62rem;color:var(--muted);margin-top:2px;">Nominal</div>
+        </div>
+      </div>
+      <div style="width:100%;margin-top:22px;display:flex;flex-direction:column;gap:8px;">
+        <div><div class="mono" style="font-size:.58rem;color:var(--muted);margin-bottom:4px;">Drone Meter</div><canvas id="droneMeter" class="meter-canvas" width="400" height="26"></canvas></div>
+        <div><div class="mono" style="font-size:.58rem;color:var(--muted);margin-bottom:4px;">Master Meter</div><canvas id="masterMeter" class="meter-canvas" width="400" height="26"></canvas></div>
+      </div>
+    </div>
+
+    <!-- Col 3: Telemetry -->
+    <div class="panel p-6 fade-up" style="transition-delay:.3s;display:flex;flex-direction:column;gap:14px;">
+      <div style="font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:rgba(226,238,248,.7);">Telemetry</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="tele-box"><div class="tele-label" style="color:var(--cyan);">Phase</div><div id="tele-phase" class="tele-value">0.00</div></div>
+        <div class="tele-box"><div class="tele-label" style="color:var(--purple);">Flux</div><div id="tele-flux" class="tele-value">0.00</div></div>
+        <div class="tele-box"><div class="tele-label" style="color:#34d399;">Temp</div><div id="tele-temp" class="tele-value">273K</div></div>
+        <div class="tele-box"><div class="tele-label" style="color:rgba(226,238,248,.5);">Ping</div><div id="tele-ping" class="tele-value">—ms</div></div>
+      </div>
+      <div><div class="mono" style="font-size:.58rem;color:var(--muted);margin-bottom:6px;letter-spacing:.12em;text-transform:uppercase;">Event Log</div><div id="eventLog">• Console online</div></div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:auto;">
+        <button id="engageBtn" class="btn btn-primary"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Engage</button>
+        <button id="resetBtn" class="btn">Reset</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SEQUENCER -->
+<div class="sec-div"></div>
+<section id="sequencer-section" aria-labelledby="seq-heading">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:44px;" class="fade-up">
+    <div>
+      <div class="section-label" style="margin-bottom:12px;">Pattern Engine</div>
+      <h2 id="seq-heading" class="section-title">Step Sequencer<br><span class="electric">Dimensional Rhythm</span></h2>
+    </div>
+    <div class="mono" style="font-size:.72rem;color:var(--muted);text-align:right;">8 steps &times; 4 rows<br>Click cells to arm</div>
+  </div>
+  <div class="panel p-6 fade-up" style="transition-delay:.1s">
+    <!-- TRANSPORT -->
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px;flex-wrap:wrap;">
+      <button id="seq-play" class="seq-transport-btn"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>Play</button>
+      <button id="seq-stop" class="seq-transport-btn"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="18" height="18"/></svg>Stop</button>
+      <button id="seq-clear" class="seq-transport-btn">Clear</button>
+      <button id="seq-random" class="seq-transport-btn">Randomize</button>
+      <div style="display:flex;align-items:center;gap:14px;margin-left:auto;flex-wrap:wrap;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px;">
+          <div class="mono" style="font-size:.55rem;color:var(--muted);">BPM</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="seq-bpm-dn" class="seq-transport-btn" style="padding:6px 10px;">&#8722;</button>
+            <div id="seq-bpm-val" class="seq-bpm-display">120</div>
+            <button id="seq-bpm-up" class="seq-transport-btn" style="padding:6px 10px;">+</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px;">
+          <div class="mono" style="font-size:.55rem;color:var(--muted);">Swing</div>
+          <input id="seq-swing" type="range" min="0" max="0.4" step="0.01" value="0" style="width:80px;">
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px;">
+          <div class="mono" style="font-size:.55rem;color:var(--muted);">Voice</div>
+          <div style="display:flex;gap:4px;" id="seq-wave-btns">
+            <button class="seq-waveform-btn sel" data-wave="sawtooth">&#8767;</button>
+            <button class="seq-waveform-btn" data-wave="square">&#8991;</button>
+            <button class="seq-waveform-btn" data-wave="triangle">&#9651;</button>
+            <button class="seq-waveform-btn" data-wave="sine">&#9675;</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- STEP INDICATORS -->
+    <div style="display:grid;grid-template-columns:112px repeat(8,1fr);gap:8px;margin-bottom:5px;">
+      <div></div>
+      <div class="seq-step-indicator" id="si-0"></div>
+      <div class="seq-step-indicator" id="si-1"></div>
+      <div class="seq-step-indicator" id="si-2"></div>
+      <div class="seq-step-indicator" id="si-3"></div>
+      <div class="seq-step-indicator" id="si-4"></div>
+      <div class="seq-step-indicator" id="si-5"></div>
+      <div class="seq-step-indicator" id="si-6"></div>
+      <div class="seq-step-indicator" id="si-7"></div>
+    </div>
+    <!-- GRID -->
+    <div id="seq-grid-wrap" style="display:flex;flex-direction:column;gap:8px;"></div>
+    <!-- VIZ ROW -->
+    <div style="display:grid;grid-template-columns:1fr 240px;gap:16px;margin-top:18px;align-items:start;">
+      <div class="seq-canvas-wrap"><canvas id="seq-viz" width="800" height="60"></canvas></div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div class="tele-box"><div class="tele-label" style="color:var(--cyan);">Step</div><div id="seq-step-display" class="tele-value">&#8212;</div></div>
+        <div class="tele-box"><div class="tele-label" style="color:var(--purple);">Note</div><div id="seq-note-display" class="tele-value" style="font-size:.9rem;">&#8212;</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- MUSIC -->
+<div class="sec-div"></div>
+<section id="music">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:44px;" class="fade-up">
+    <div><div class="section-label" style="margin-bottom:12px;">Audio Lab</div><h2 class="section-title">Music Studio</h2></div>
+    <div class="mono" style="font-size:.72rem;color:var(--muted);text-align:right;">Sample Tracks<br>Granular Textures</div>
+  </div>
+  <div class="panel p-6 fade-up" style="transition-delay:.1s">
+    <div class="player-grid">
+      <div style="display:flex;flex-direction:column;gap:20px;padding-right:20px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <button id="prevTrack" class="btn play-btn">⏮</button>
+          <button id="playPause" class="btn play-btn play-btn-lg btn-primary">▶</button>
+          <button id="nextTrack" class="btn play-btn">⏭</button>
+          <span class="ctrl-meter" id="playMeter"><span class="fill"></span></span>
+          <div style="margin-left:8px;"><div id="nowTitle" style="font-weight:700;font-size:.96rem;">Loading tracks…</div><div id="nowMeta" class="mono" style="font-size:.66rem;color:var(--muted);">—</div></div>
+        </div>
+        <div><canvas id="wavePreview" width="1024" height="72"></canvas><div class="mono" style="font-size:.6rem;color:var(--muted);margin-top:5px;">Waveform Preview</div></div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="curTime" class="mono" style="font-size:.7rem;color:var(--muted);min-width:34px;">0:00</span>
+          <input id="seek" type="range" min="0" max="1000" value="0" style="flex:1;">
+          <span id="durTime" class="mono" style="font-size:.7rem;color:var(--muted);min-width:34px;">0:00</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="mono" style="font-size:.66rem;color:var(--muted);">Volume</span>
+          <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" style="width:130px;">
+          <button id="buyNow" class="btn btn-primary" style="margin-left:auto;">Buy Now</button>
+        </div>
+        <div>
+          <div class="mono" style="font-size:.66rem;color:var(--muted);margin-bottom:9px;letter-spacing:.12em;text-transform:uppercase;">Playlist</div>
+          <div id="playlist" style="display:flex;flex-direction:column;gap:3px;"></div>
+          <button id="playGranular" class="btn" style="margin-top:10px;">✦ Play Granular Texture</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="panel p-4">
+          <!-- ENHANCEMENT 3: Circular FFT -->
+          <canvas id="visualizer" width="640" height="260"></canvas>
+          <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;">
+            <div class="mono" style="font-size:.6rem;color:var(--muted);">Circular FFT Oscilloscope</div>
+            <button id="vis-mirror-btn" class="btn" style="padding:5px 10px;font-size:.58rem;">Mirror: ON</button>
+          </div>
+        </div>
+        <div class="panel p-4"><div style="font-size:.78rem;font-weight:700;margin-bottom:7px;">Track Notes</div><div id="trackNotes" class="mono" style="font-size:.72rem;color:var(--muted);line-height:1.6;">Warm drone + spatial reverb; granular preview available.</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- GALLERY -->
+<div class="sec-div"></div>
+<section id="portfolio">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:44px;" class="fade-up">
+    <div><div class="section-label" style="margin-bottom:12px;">Memory Plates</div><h2 class="section-title">Photography<br><span class="electric">Places I've Traveled</span></h2></div>
+    <div class="mono" style="font-size:.72rem;color:var(--muted);text-align:right;">Click to open<br>Buy prints • Download</div>
+  </div>
+  <div id="gallery" class="gallery-grid fade-up" style="transition-delay:.1s;" role="list"></div>
+</section>
+
+<!-- ENHANCEMENT 6: DIMENSIONAL STAR MAP -->
+<div class="sec-div"></div>
+<section id="dimmap-section">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:44px;" class="fade-up">
+    <div><div class="section-label" style="margin-bottom:12px;">Navigation Chart</div><h2 class="section-title">Dimensional<br><span class="electric">Star Map</span></h2></div>
+    <div class="mono" style="font-size:.72rem;color:var(--muted);text-align:right;">Pan to explore<br>Click nodes to visit &amp; hear</div>
+  </div>
+  <div style="position:relative;" class="fade-up" style="transition-delay:.1s">
+    <canvas id="dimmap-canvas"></canvas>
+    <div id="map-tooltip" class="map-tooltip"></div>
+  </div>
+</section>
+
+<!-- FOOTER -->
+<div class="sec-div" style="margin-top:80px;"></div>
+<footer>
+  <div class="footer-inner">
+    <div>
+      <div style="font-family:'Unbounded',sans-serif;font-weight:900;font-size:1.5rem;" class="electric">DOC911</div>
+      <div class="mono" style="font-size:.62rem;color:var(--muted);margin-top:6px;letter-spacing:.12em;">Inter-Dimensional Traveller</div>
+    </div>
+    <div class="coords">Coord: 14.228°N / 29.441°Ψ / Δ-7.009<br>System v5.0 Final • All rights reserved</div>
+  </div>
+</footer>
+
+<div id="lightboxRoot" aria-hidden="true"></div>
+<div id="checkoutRoot" aria-hidden="true"></div>
+
+<script>
+/*
+ * ====================================================================
+ * DOC911 — JAVASCRIPT MASTER FILE
+ * ====================================================================
+ *
+ * ARCHITECTURE
+ * ------------
+ * All code lives in one script block, structured as self-contained
+ * IIFEs (Immediately Invoked Function Expressions). Shared audio nodes
+ * (actx, masterGain, conv, revDry, masterAn, droneAn, dronePan) are
+ * declared at module scope so every IIFE can access them.
+ *
+ * EXECUTION ORDER
+ * ---------------
+ *  1. bootSeq()         Boot screen typewriter animation
+ *  2. Cursor setup      Custom cursor dot + lagged ring
+ *  3. Stars             Generate 200 random star divs
+ *  4. Scroll / Parallax Stars + hero parallax, section fade-ups
+ *  5. initWebGL()       WebGL particle vortex (Enhancement 1b)
+ *  6. Audio engine      actx, nodes, AUD object (Enhancement core)
+ *  7. UI bindings       Lever, toggles, selects → AUD methods
+ *  8. initXYPad()       2D synth pad → filter cutoff + Q
+ *  9. meterLoop()       rAF loop: RMS meters + feeds _setParticleRMS
+ *                       and _setTrailRMS every frame
+ * 10. initCircVis()     Circular FFT oscilloscope (Enhancement 3)
+ * 11. initMusic()       Procedural music player + waveform preview
+ * 12. initGallery()     Photo grid, lightbox, upload handler
+ * 13. initDimMap()      Pannable canvas star map (Enhancement 6)
+ * 14. openCheckout()    Checkout modal (prototype, Stripe-ready)
+ * 15. initSequencer()   8-step pattern sequencer with scheduler
+ * 16. initCursorTrail() Audio-reactive cursor comet trail
+ *
+ * AUDIO CONTEXT NOTE
+ * ------------------
+ * Web browsers require a user gesture before AudioContext can run.
+ * actx is created immediately but suspended. A one-shot 'click'
+ * listener on document calls actx.resume() on first interaction.
+ * All AUD methods also call actx.resume() defensively.
+ *
+ * ====================================================================
+ */
+/* ============================================================
+   BOOT SEQUENCE  (Enhancement 1)
+   ============================================================
+   Renders a CRT-style terminal before the hero is visible.
+   Lines are typed character-by-character with randomised
+   per-character delays to simulate a real terminal.
+
+   Flow:
+     typeChar() → builds each line into a <div> inserted before
+     the blinking caret element → when all lines are done,
+     endBoot() fades the overlay and calls revealHero().
+
+   revealHero() drives the GSAP timeline that fades in
+   #main-brand, #sub-brand, #hero-cta, and all .fade-up elements.
+
+   The "Skip →" button short-circuits directly to endBoot().
+   ============================================================ */
+(function bootSeq(){
+  const bootEl=document.getElementById('boot');
+  const term=document.getElementById('boot-term');
+  const caretEl=document.getElementById('boot-caret');
+  const skipBtn=document.getElementById('boot-skip');
+  const LINES=[
+    {t:'DOC911 COMMAND SYSTEM v5.0 — FINAL BUILD',cls:'bl-bright'},
+    {t:'━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',cls:'bl-ok'},
+    {t:'Bootstrapping dimensional core…',cls:''},
+    {t:'[OK]  WebAudio API: context ready',cls:'bl-ok'},
+    {t:'[OK]  Oscillator stack: 3 voices (saw×2 + sub)',cls:'bl-ok'},
+    {t:'[OK]  Convolver: Alien Plate impulse loaded',cls:'bl-ok'},
+    {t:'[OK]  WebGL particle vortex: 2400 particles',cls:'bl-ok'},
+    {t:'[OK]  Cursor trail: audio-reactive RMS comet',cls:'bl-ok'},
+    {t:'[OK]  Parallax layers: 3 depth coefficients',cls:'bl-ok'},
+    {t:'[OK]  Circular FFT oscilloscope: mirror mode',cls:'bl-ok'},
+    {t:'[OK]  XY Synth Pad: cutoff ↔ resonance Q',cls:'bl-ok'},
+    {t:'[WARN] Dimensional coordinates: partial lock',cls:'bl-warn'},
+    {t:'[OK]  Step sequencer: 4 rows x 8 steps, swing',cls:'bl-ok'},
+    {t:'[OK]  Star map: 8 nodes / 12 edges topology',cls:'bl-ok'},
+    {t:'[OK]  Memory plates: 8 loaded',cls:'bl-ok'},
+    {t:'[WARN] Stability index nominal — watch lever',cls:'bl-warn'},
+    {t:'━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━',cls:'bl-ok'},
+    {t:'ALL SYSTEMS NOMINAL. INITIATING INTERFACE…',cls:'bl-bright'},
+  ];
+  let li=0,ci=0,curDiv=null;
+  function typeChar(){
+    if(li>=LINES.length){setTimeout(endBoot,600);return;}
+    if(ci===0){curDiv=document.createElement('div');if(LINES[li].cls)curDiv.className=LINES[li].cls;term.insertBefore(curDiv,caretEl);}
+    if(ci<LINES[li].t.length){curDiv.textContent=LINES[li].t.substring(0,ci+1);ci++;setTimeout(typeChar,14+Math.random()*10);}
+    else{li++;ci=0;setTimeout(typeChar,li%4===0?160:50);}
+  }
+  function endBoot(){
+    gsap.to(bootEl,{opacity:0,duration:.6,ease:'power2.in',onComplete:()=>bootEl.remove()});
+    setTimeout(revealHero,200);
+  }
+  function revealHero(){
+    gsap.timeline()
+      .to('#main-brand',{opacity:1,y:-20,duration:1.4,ease:'power3.out'})
+      .to('#sub-brand',{opacity:1,y:-8,duration:1.0,ease:'power2.out'},'-=1.0')
+      .to('#hero-cta',{opacity:1,duration:.8,ease:'power2.out'},'-=.6');
+    document.querySelectorAll('.fade-up').forEach((el,i)=>{setTimeout(()=>el.classList.add('visible'),i*60+200);});
+  }
+  skipBtn.addEventListener('click',endBoot);
+  setTimeout(typeChar,300);
+})();
+
+/* ============================================================
+   CURSOR + AUDIO-REACTIVE TRAIL
+   ============================================================
+   Two-layer custom cursor:
+   • #cursor-dot  — snaps exactly to mouse position each frame
+   • #cursor-ring — lags behind via lerp (factor 0.12) for a
+     smooth trailing ring effect. CSS :has() selector expands
+     the ring on hover over buttons/links.
+
+   TRAIL CANVAS  (#cursor-trail-canvas, z-index 9997)
+   • Fixed canvas, resized on window resize.
+   • Each frame: one new particle is born at cursor position.
+   • Particle properties baked at birth: x/y, velocity (vx/vy),
+     size (scales with RMS), life (scales with RMS), hue
+     (180=cyan at silence → 280=purple at loud), rms snapshot.
+   • Per frame: particles age, drift via velocity × 0.92 drag,
+     radius and alpha decay quadratically (t²).
+   • Radial gradient glow + solid core dot for fresh points.
+
+   ENGAGE BURST
+   • engageBtn click sets engageBurst=true for 60 frames.
+   • During burst: particles scatter ±80px, turn gold (hsl 45°),
+     get large sizes and randomised outward velocity.
+
+   HERO TITLE PULSE
+   • RMS drives a text-shadow on #main-brand each frame,
+     creating a breathing cyan glow locked to audio energy.
+
+   NAV DOT BREATHE
+   • When audio is active, the nav pulse dot scales and brightens
+     proportionally to RMS on every frame.
+
+   DATA FLOW
+   • window._setTrailRMS(v) is called by meterLoop() every rAF
+     frame with the master channel RMS value (0–1).
+   ============================================================ */
+const cursorDot=document.getElementById('cursor-dot');
+const cursorRing=document.getElementById('cursor-ring');
+let mx=0,my=0,rx=0,ry=0;
+document.addEventListener('mousemove',e=>{mx=e.clientX;my=e.clientY;cursorDot.style.left=mx+'px';cursorDot.style.top=my+'px';});
+(function ringRaf(){requestAnimationFrame(ringRaf);rx+=(mx-rx)*.12;ry+=(my-ry)*.12;cursorRing.style.left=Math.round(rx)+'px';cursorRing.style.top=Math.round(ry)+'px';})();
+
+(function initCursorTrail(){
+  const canvas=document.getElementById('cursor-trail-canvas');
+  const ctx=canvas.getContext('2d');
+  function resize(){canvas.width=window.innerWidth;canvas.height=window.innerHeight;}
+  resize();window.addEventListener('resize',resize);
+
+  // Trail point: {x, y, age, life, size, hue, rms}
+  const trail=[];
+  const MAX_TRAIL=60;
+  let currentRMS=0; // fed from metering loop via window._setTrailRMS
+  let engageBurst=false,burstTimer=0;
+  window._setTrailRMS=v=>{currentRMS=v;};
+
+  // Feed from existing meterLoop — patched in after meterLoop runs
+  // Burst on engage button
+  document.addEventListener('click',e=>{
+    if(e.target && e.target.id==='engageBtn'){
+      engageBurst=true;burstTimer=60;
+    }
+  });
+
+  function hslFromRMS(rms){
+    // 0 rms = cyan (180), high rms = purple (280), burst = gold (45)
+    if(engageBurst) return 45;
+    return 180+rms*100;
+  }
+
+  (function loop(){
+    requestAnimationFrame(loop);
+    const W=canvas.width,H=canvas.height;
+    ctx.clearRect(0,0,W,H);
+
+    // Burst countdown
+    if(burstTimer>0){burstTimer--;if(burstTimer<=0)engageBurst=false;}
+
+    // Add new point at cursor position every frame
+    const rms=currentRMS;
+    const size=engageBurst
+      ? 8+Math.random()*24
+      : 3+rms*18;
+    const life=engageBurst?28:16+Math.round(rms*32);
+
+    if(mx>0||my>0){
+      trail.push({
+        x:mx+(engageBurst?(Math.random()-0.5)*80:0),
+        y:my+(engageBurst?(Math.random()-0.5)*80:0),
+        age:0,life,size,
+        hue:hslFromRMS(rms),
+        rms,
+        vx:(Math.random()-0.5)*(engageBurst?4:0.4),
+        vy:(Math.random()-0.5)*(engageBurst?4:0.4)-rms*1.5
+      });
+    }
+    if(trail.length>MAX_TRAIL) trail.splice(0,trail.length-MAX_TRAIL);
+
+    // Draw + age each point
+    for(let i=trail.length-1;i>=0;i--){
+      const p=trail[i];
+      p.age++;
+      p.x+=p.vx; p.y+=p.vy;
+      p.vx*=0.92; p.vy*=0.92;
+      if(p.age>=p.life){trail.splice(i,1);continue;}
+
+      const t=1-p.age/p.life; // 1 = fresh, 0 = dead
+      const alpha=t*t*(0.25+p.rms*0.55);
+      const radius=p.size*t;
+
+      const grad=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,radius*2.5);
+      grad.addColorStop(0,`hsla(${p.hue},100%,70%,${alpha})`);
+      grad.addColorStop(0.5,`hsla(${p.hue},100%,55%,${alpha*0.4})`);
+      grad.addColorStop(1,`hsla(${p.hue},100%,40%,0)`);
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,radius*2.5,0,Math.PI*2);
+      ctx.fillStyle=grad;
+      ctx.fill();
+
+      // solid core dot for fresh points
+      if(p.age<4){
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,Math.max(1,radius*0.35),0,Math.PI*2);
+        ctx.fillStyle=`hsla(${p.hue},100%,88%,${alpha*1.4})`;
+        ctx.fill();
+      }
+    }
+
+    // Hero title pulse driven by RMS + LFO
+    const brand=document.getElementById('main-brand');
+    if(brand && brand.style.opacity!=='0'){
+      const glow=currentRMS*60;
+      const pulse=currentRMS>0.04?`0 0 ${20+glow}px rgba(0,245,228,${0.15+currentRMS*0.5}), 0 0 ${60+glow*2}px rgba(0,245,228,${0.06+currentRMS*0.2})`:'none';
+      brand.style.textShadow=pulse;
+    }
+
+    // Nav dot intensity
+    if(currentRMS>0.05){
+      const dot=document.getElementById('navDot');
+      if(dot && dot.classList.contains('active')){
+        const s=0.5+currentRMS*0.5;
+        dot.style.transform=`scale(${s.toFixed(2)})`;
+        dot.style.boxShadow=`0 0 ${Math.round(6+currentRMS*20)}px var(--cyan)`;
+      }
+    }
+  })();
+})();
+
+/* ============================================================
+   STARS
+   ============================================================
+   Generates 200 absolutely-positioned <div> elements inside
+   #stars. Each star gets:
+   • Random position (left/top as %)
+   • Random size: 85% are tiny (0.5–2px), 15% are larger (1–4px)
+   • CSS custom properties --dur, --delay, --op that drive the
+     `twinkle` keyframe animation defined in the stylesheet.
+
+   The #stars element is translated on scroll by the parallax
+   handler at 0.18× scroll speed (slowest layer).
+   ============================================================ */
+(function(){const c=document.getElementById('stars');for(let i=0;i<200;i++){const s=document.createElement('div');s.className='star';const sz=Math.random()<.85?Math.random()*1.5+.5:Math.random()*3+1;s.style.cssText=`left:${Math.random()*100}%;top:${Math.random()*100}%;width:${sz}px;height:${sz}px;--dur:${3+Math.random()*6}s;--delay:${Math.random()*6}s;--op:${.3+Math.random()*.7};`;c.appendChild(s);}})();
+
+/* ============================================================
+   PARALLAX SCROLL  (Enhancement 2)
+   ============================================================
+   Three-layer depth system driven by a passive scroll listener:
+
+   Layer          Element        Speed coefficient
+   ─────────────────────────────────────────────────
+   Background     #stars         0.18× scrollY  (slowest)
+   Mid            #hero          0.28× scrollY
+   Foreground     page content   normal scroll  (fastest)
+
+   Section titles (.section-title) also get a subtle opacity +
+   translateY reveal: as each title enters the viewport from
+   below, it fades in and rises into place. The ratio is
+   clamped 0→1 based on (windowHeight - rect.top) / (0.7 * wH).
+
+   IntersectionObserver handles the one-shot .fade-up reveals
+   (opacity 0 + translateY 24px → visible) at 10% threshold.
+   ============================================================ */
+window.addEventListener('scroll',()=>{
+  const sy=window.scrollY;
+  document.getElementById('stars').style.transform=`translateY(${sy*0.18}px)`;
+  const hero=document.getElementById('hero');
+  if(hero)hero.style.transform=`translateY(${sy*0.28}px)`;
+  document.getElementById('navbar').classList.toggle('scrolled',sy>40);
+  document.querySelectorAll('.section-title').forEach(el=>{
+    const r=el.getBoundingClientRect();
+    const p=Math.max(0,Math.min(1,(window.innerHeight-r.top)/(window.innerHeight*0.7)));
+    el.style.opacity=Math.min(1,p*1.4);
+    el.style.transform=`translateY(${(1-p)*16}px)`;
+  });
+},{passive:true});
+
+const ioFade=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting)e.target.classList.add('visible');}),{threshold:.1});
+document.querySelectorAll('.fade-up').forEach(el=>ioFade.observe(el));
+
+/* ============================================================
+   WebGL PARTICLE VORTEX  (Enhancement 1b)
+   ============================================================
+   2400 points rendered via WebGL on a fixed canvas behind
+   all page content. Audio RMS feeds `window._setParticleRMS`.
+
+   SHADER PAIR
+   • Vertex shader: maps 2D position → clip space, adjusts
+     aspect ratio, sets gl_PointSize (3.5px fresh → 0.4px old).
+   • Fragment shader: circular soft disc via dot(coord,coord),
+     alpha = uAlpha × (1 − distance²). Colour is fixed cyan
+     (#00f5e4 ≈ rgb(0, 0.96, 0.894)).
+   • Blend mode: SRC_ALPHA + ONE (additive) for glow stacking.
+
+   PHYSICS (CPU, per frame)
+   Each particle has position, velocity, age, and life (2–6s).
+   Every frame:
+     1. age += 0.004 / life  (faster life = younger-feeling)
+     2. On death: respawn at random angle/radius
+     3. Tangential force: perpendicular to radius vector,
+        scaled by spiral factor (0.28 + rms×2.5) — higher RMS
+        makes particles orbit faster and tighter.
+     4. Inward pull: −pos × 0.0007 keeps particles from drifting
+        off screen.
+   Global alpha: 0.45 + rms×0.9  (brighter when louder).
+   ============================================================ */
+(function initWebGL(){
+  const canvas=document.getElementById('particle-canvas');
+  const gl=canvas.getContext('webgl',{alpha:true,antialias:false,premultipliedAlpha:false});
+  if(!gl){canvas.remove();return;}
+  function resize(){canvas.width=window.innerWidth;canvas.height=window.innerHeight;gl.viewport(0,0,canvas.width,canvas.height);}
+  resize();window.addEventListener('resize',resize);
+
+  const N=2400;
+  const pos=new Float32Array(N*2),vel=new Float32Array(N*2),age=new Float32Array(N),life=new Float32Array(N);
+  for(let i=0;i<N;i++){
+    const a=Math.random()*Math.PI*2,r=.15+Math.random()*.55;
+    pos[i*2]=Math.cos(a)*r;pos[i*2+1]=Math.sin(a)*r;
+    vel[i*2]=(Math.random()-.5)*.0015;vel[i*2+1]=(Math.random()-.5)*.0015;
+    age[i]=Math.random();life[i]=2+Math.random()*4;
+  }
+
+  const VS=`attribute vec2 aPos;attribute float aAge;uniform vec2 uRes;void main(){vec2 p=aPos;p.x*=uRes.y/uRes.x;float sz=mix(3.5,0.4,aAge);gl_PointSize=sz;gl_Position=vec4(p,0.0,1.0);}`;
+  const FS=`precision mediump float;uniform float uAlpha;void main(){vec2 c=gl_PointCoord*2.0-1.0;if(dot(c,c)>1.0)discard;float a=uAlpha*(1.0-dot(c,c));gl_FragColor=vec4(0.0,0.96,0.894,a);}`;
+
+  function mkShader(t,src){const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);return s;}
+  const prog=gl.createProgram();
+  gl.attachShader(prog,mkShader(gl.VERTEX_SHADER,VS));
+  gl.attachShader(prog,mkShader(gl.FRAGMENT_SHADER,FS));
+  gl.linkProgram(prog);gl.useProgram(prog);
+
+  const pBuf=gl.createBuffer(),aBuf=gl.createBuffer();
+  const locPos=gl.getAttribLocation(prog,'aPos'),locAge=gl.getAttribLocation(prog,'aAge');
+  const uRes=gl.getUniformLocation(prog,'uRes'),uAlpha=gl.getUniformLocation(prog,'uAlpha');
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+
+  let rms=0;window._setParticleRMS=v=>{rms=v;};
+
+  (function loop(){
+    requestAnimationFrame(loop);
+    const spiral=0.28+rms*2.5;
+    for(let i=0;i<N;i++){
+      age[i]+=0.004/life[i];
+      if(age[i]>1){
+        const a=Math.random()*Math.PI*2,r=.2+Math.random()*.4;
+        pos[i*2]=Math.cos(a)*r;pos[i*2+1]=Math.sin(a)*r;
+        age[i]=0;life[i]=2+Math.random()*4;
+      }
+      const px=pos[i*2],py=pos[i*2+1];
+      const dist=Math.sqrt(px*px+py*py)||.001;
+      const ang=Math.atan2(py,px);
+      pos[i*2]+=vel[i*2]+(-Math.sin(ang)*spiral*.004/dist)+(-(px)*.0007);
+      pos[i*2+1]+=vel[i*2+1]+(Math.cos(ang)*spiral*.004/dist)+(-(py)*.0007);
+    }
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindBuffer(gl.ARRAY_BUFFER,pBuf);gl.bufferData(gl.ARRAY_BUFFER,pos,gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(locPos);gl.vertexAttribPointer(locPos,2,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,aBuf);gl.bufferData(gl.ARRAY_BUFFER,age,gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(locAge);gl.vertexAttribPointer(locAge,1,gl.FLOAT,false,0,0);
+    gl.uniform2f(uRes,canvas.width,canvas.height);
+    gl.uniform1f(uAlpha,0.45+rms*.9);
+    gl.drawArrays(gl.POINTS,0,N);
+  })();
+})();
+
+/* ============================================================
+   AUDIO ENGINE
+   ============================================================
+   Built on the Web Audio API. All nodes are created once and
+   persist for the lifetime of the page.
+
+   SHARED NODES (module scope, accessible by all IIFEs)
+   ┌─ actx          AudioContext (suspended until first click)
+   ├─ masterGain    Final output gain (volume control)
+   ├─ masterAn      AnalyserNode fftSize=2048 (metering + FFT viz)
+   ├─ conv          ConvolverNode (shared reverb)
+   ├─ revWet        Gain for convolver wet signal (preset-varied)
+   ├─ revDry        Gain for dry signal bypass
+   ├─ droneAn       AnalyserNode fftSize=512 (drone meter)
+   └─ dronePan      StereoPannerNode (lever + automation)
+
+   AUD OBJECT — lazy drone initialisation
+   ensureDrone() is called before any method that needs the drone.
+   It creates the oscillator stack only once (guarded by this.dn).
+
+   DRONE STACK (created in ensureDrone)
+   o1 (sawtooth, 55Hz) ─┐
+   o2 (sawtooth, 55Hz,  ├─→ WaveShaper → LowpassFilter → DroneGain
+       +10ct detune)   ─┘         └─→ SendGain → Convolver
+   sub (sine, 27.5Hz) ──────────────────────────────→ DroneGain
+   ShimmerNoise ──→ HighpassFilter(7kHz) → NoiseGain → Dry/Conv
+
+   IMPULSE RESPONSE — mkImpulse(seconds, decay, reverse, brightness)
+   Procedurally generates a stereo reverb impulse buffer using
+   exponentially-decaying white noise. Four presets:
+     small (0.8s), hall (2.5s), cathedral (4.2s), alien (3s, reversed)
+
+   AUD METHODS
+   setDronePower(on)  — exponential ramp to 0.35 (on) or 0.0001 (off)
+   setFilterCutoff(v) — maps 0–100 lever value to 60–7000Hz cutoff
+                        and -1→+1 stereo pan simultaneously
+   setXY(x,y)         — XY pad: x→cutoff, y→filter Q (0.5–18)
+   setPulse(on)       — connects/disconnects LFO → DroneGain.gain
+   setLfoShape/Speed  — oscillator type + frequency
+   playGranular()     — fires 40 randomised buffer sources over 5s
+   ui(type, opts)     — synthesises short UI feedback sounds:
+                        'click', 'toggle', 'lever', 'node', 'engage'
+   setReverb(name)    — rebuilds impulse + sets revWet gain
+   setPannerAuto(mode)— 'slow'|'orbit': LFO→pan; 'random': setInterval
+   ============================================================ */
+const AudioCtx=window.AudioContext||window.webkitAudioContext;
+const actx=new AudioCtx();
+const masterGain=actx.createGain();masterGain.gain.value=0.85;
+const masterAn=actx.createAnalyser();masterAn.fftSize=2048;
+masterAn.connect(masterGain);masterGain.connect(actx.destination);
+const conv=actx.createConvolver();
+const revWet=actx.createGain();revWet.gain.value=0.18;
+const revDry=actx.createGain();revDry.gain.value=1.0;
+conv.connect(revWet);revWet.connect(masterAn);revDry.connect(masterAn);
+function mkImpulse(s=2.5,d=2.2,rev=false,b=0.6){const r=actx.sampleRate,l=Math.floor(r*s),im=actx.createBuffer(2,l,r);for(let ch=0;ch<2;ch++){const da=im.getChannelData(ch);for(let i=0;i<l;i++){const v=(Math.random()*2-1)*Math.pow(1-i/l,d)*(0.6+b*0.4);da[rev?l-i-1:i]=v;}}return im;}
+const droneAn=actx.createAnalyser();droneAn.fftSize=512;
+const dronePan=actx.createStereoPanner();dronePan.connect(droneAn);droneAn.connect(revDry);
+function mkCurve(a){const k=a||50,n=44100,c=new Float32Array(n),d=Math.PI/180;for(let i=0;i<n;i++){const x=(i*2)/n-1;c[i]=((3+k)*x*20*d)/(Math.PI+k*Math.abs(x));}return c;}
+
+const AUD={
+  // ── State ──────────────────────────────────────────────────────
+  dn:null,          // drone oscillator nodes bundle
+  lfo:null,         // single shared LFO oscillator (sine, reused everywhere)
+  lfoGain:null,     // gain on LFO output — controls pulse depth
+  panGain:null,     // separate gain for panner automation depth
+  dg:null,          // drone master gain node
+  filt:null,        // shared lowpass filter
+  pan:dronePan,     // StereoPanner (created at module scope)
+  panMode:'off',    // current panner automation mode
+  patTimer:null,    // setInterval id for random panner mode
+
+  // ── Drone initialisation ───────────────────────────────────────
+  // Lazy: called before any method that needs the drone nodes.
+  ensureDrone(){
+    if(this.dn) return;
+    if(actx.state==='suspended') actx.resume();
+
+    // Oscillator stack: two detuned saws + sub sine
+    const o1=actx.createOscillator(); o1.type='sawtooth'; o1.frequency.value=55;
+    const o2=actx.createOscillator(); o2.type='sawtooth'; o2.frequency.value=55; o2.detune.value=10;
+    const sub=actx.createOscillator(); sub.type='sine'; sub.frequency.value=27.5;
+
+    // Waveshaper soft-clip → lowpass filter → master drone gain
+    const ws=actx.createWaveShaper(); ws.curve=mkCurve(6); ws.oversample='2x';
+    const filt=actx.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=700; filt.Q.value=0.9;
+    const dg=actx.createGain(); dg.gain.value=0.0001;
+    o1.connect(ws); o2.connect(ws); ws.connect(filt); filt.connect(dg);
+
+    // Sub goes straight to drone gain (no waveshaper)
+    sub.connect(dg);
+
+    // Drone → panner → droneAnalyser → reverb dry
+    // (dronePan is already wired to droneAn→revDry at module scope)
+    dg.connect(this.pan);
+
+    // Reverb send
+    const sg=actx.createGain(); sg.gain.value=0.6;
+    dg.connect(sg); sg.connect(conv);
+
+    // Shimmer noise layer: looping noise → highpass → low gain → reverb
+    const nb=actx.createBuffer(1,actx.sampleRate*2,actx.sampleRate);
+    const nd=nb.getChannelData(0); for(let i=0;i<nd.length;i++) nd[i]=(Math.random()*2-1)*Math.exp(-i/nd.length);
+    const ns=actx.createBufferSource(); ns.buffer=nb; ns.loop=true;
+    const hp=actx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=7000;
+    const ng=actx.createGain(); ng.gain.value=0.001;
+    ns.connect(hp); hp.connect(ng); ng.connect(conv); ng.connect(revDry); ns.start();
+
+    // Single shared LFO — used for both pulse modulation AND panner automation
+    // Shape and speed are controlled by setLfoShape / setLfoSpeed
+    const lfo=actx.createOscillator(); lfo.type='sine'; lfo.frequency.value=0.25; lfo.start();
+
+    // lfoGain: routes LFO → dg.gain for pulse mode (default disconnected, depth=0)
+    const lfoGain=actx.createGain(); lfoGain.gain.value=0;
+    lfo.connect(lfoGain);
+    // NOTE: lfoGain is NOT connected to dg.gain yet — setPulse(true) connects it
+
+    // panGain: routes LFO → pan.pan for panner automation (default disconnected)
+    const panGain=actx.createGain(); panGain.gain.value=0;
+    lfo.connect(panGain);
+    // NOTE: panGain is NOT connected to pan.pan yet — setPannerAuto() connects it
+
+    o1.start(); o2.start(); sub.start();
+
+    this.dn={o1,o2,sub,ns};
+    this.dg=dg; this.filt=filt; this.lfo=lfo; this.lfoGain=lfoGain; this.panGain=panGain;
+  },
+
+  // ── Drone power ────────────────────────────────────────────────
+  setDronePower(on){
+    this.ensureDrone();
+    const now=actx.currentTime;
+    this.dg.gain.cancelScheduledValues(now);
+    this.dg.gain.setValueAtTime(this.dg.gain.value||0.0001,now);
+    if(on) this.dg.gain.exponentialRampToValueAtTime(0.35,now+0.8);
+    else   this.dg.gain.exponentialRampToValueAtTime(0.0001,now+0.8);
+  },
+
+  // ── Filter (lever + XY pad) ────────────────────────────────────
+  setFilterCutoff(v){
+    this.ensureDrone();
+    this.filt.frequency.setTargetAtTime(60+(v/100)*6940,actx.currentTime,0.06);
+    // Only move pan from lever if panner automation is off
+    if(this.panMode==='off'){
+      this.pan.pan.setTargetAtTime((v/100)*2-1,actx.currentTime,0.12);
+    }
+  },
+  setXY(x,y){
+    this.ensureDrone();
+    this.filt.frequency.setTargetAtTime(60+(x/100)*6940,actx.currentTime,0.04);
+    this.filt.Q.setTargetAtTime(0.5+(y/100)*17.5,actx.currentTime,0.04);
+  },
+
+  // ── LFO pulse mode ─────────────────────────────────────────────
+  // Connects/disconnects lfoGain → dg.gain to amplitude-modulate the drone
+  setPulse(on){
+    this.ensureDrone();
+    if(on){
+      this.lfoGain.gain.setValueAtTime(0.28,actx.currentTime);
+      try{ this.lfoGain.connect(this.dg.gain); }catch(e){}
+    } else {
+      this.lfoGain.gain.setValueAtTime(0,actx.currentTime);
+      try{ this.lfoGain.disconnect(this.dg.gain); }catch(e){}
+    }
+  },
+
+  // ── LFO shape + speed ──────────────────────────────────────────
+  // Both controls operate on the single shared LFO oscillator.
+  // ensureDrone() is called first so the LFO always exists.
+  setLfoShape(s){
+    this.ensureDrone();
+    try{ this.lfo.type=s; }catch(e){ console.warn('LFO shape error:',e); }
+  },
+  setLfoSpeed(hz){
+    this.ensureDrone();
+    this.lfo.frequency.setTargetAtTime(hz,actx.currentTime,0.02);
+  },
+
+  // ── Reverb preset ──────────────────────────────────────────────
+  // Rebuilds the convolver impulse response and adjusts wet level.
+  setReverb(n){
+    if(actx.state==='suspended') actx.resume();
+    const presets={
+      small:     [0.8,  1.6, false, 0.5,  0.14],
+      hall:      [2.5,  2.2, false, 0.7,  0.22],
+      cathedral: [4.2,  3.2, false, 0.9,  0.34],
+      alien:     [3.0,  1.2, true,  1.0,  0.40],
+    };
+    const v=presets[n]||presets.small;
+    conv.buffer=mkImpulse(v[0],v[1],v[2],v[3]);
+    revWet.gain.setTargetAtTime(v[4],actx.currentTime,0.15);
+  },
+
+  // ── Panner automation ──────────────────────────────────────────
+  // Reuses the single shared LFO (after ensureDrone) via panGain.
+  // This means setLfoShape and setLfoSpeed affect panner automation too.
+  setPannerAuto(mode){
+    if(actx.state==='suspended') actx.resume();
+    this.panMode=mode;
+
+    // Stop any previous random timer
+    if(this.patTimer){ clearInterval(this.patTimer); this.patTimer=null; }
+
+    // Disconnect panGain from pan.pan (stops LFO automation)
+    try{ this.panGain.disconnect(this.pan.pan); }catch(e){}
+
+    // Return pan to centre smoothly
+    this.pan.pan.cancelScheduledValues(actx.currentTime);
+    this.pan.pan.setTargetAtTime(0,actx.currentTime,0.3);
+
+    if(mode==='off') return;
+
+    this.ensureDrone();
+
+    if(mode==='slow'){
+      // Slow gentle sweep: LFO at its current frequency, depth 0.7
+      this.lfo.frequency.setTargetAtTime(0.06,actx.currentTime,0.1);
+      this.panGain.gain.setValueAtTime(0.8,actx.currentTime);
+      this.panGain.connect(this.pan.pan);
+    } else if(mode==='orbit'){
+      // Faster orbit: LFO at 0.4Hz, depth 0.95
+      this.lfo.frequency.setTargetAtTime(0.4,actx.currentTime,0.1);
+      this.panGain.gain.setValueAtTime(0.95,actx.currentTime);
+      this.panGain.connect(this.pan.pan);
+    } else if(mode==='random'){
+      // Random: setInterval fires setTargetAtTime with smooth glide
+      this.patTimer=setInterval(()=>{
+        this.pan.pan.setTargetAtTime(Math.random()*2-1,actx.currentTime,0.5);
+      },700);
+    }
+  },
+
+  // ── Granular texture ───────────────────────────────────────────
+  playGranular(dur=5,den=40){
+    if(actx.state==='suspended') actx.resume();
+    const l=Math.floor(actx.sampleRate*1.2),buf=actx.createBuffer(1,l,actx.sampleRate),da=buf.getChannelData(0);
+    for(let i=0;i<l;i++) da[i]=(Math.random()*2-1)*Math.exp(-i/l);
+    for(let i=0;i<den;i++){
+      const st=actx.currentTime+i*(dur/den);
+      const src=actx.createBufferSource(); src.buffer=buf; src.playbackRate.value=0.5+Math.random()*1.6;
+      const g=actx.createGain(); g.gain.setValueAtTime(0.0001,st);
+      g.gain.linearRampToValueAtTime(0.12*Math.random(),st+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001,st+0.15+Math.random()*0.6);
+      const f=actx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=200+Math.random()*2500;
+      src.connect(f); f.connect(g); g.connect(conv); g.connect(revDry);
+      src.start(st); src.stop(st+0.8);
+    }
+  },
+
+  // ── UI feedback sounds ─────────────────────────────────────────
+  ui(type,opts={}){
+    if(actx.state==='suspended') actx.resume();
+    const now=actx.currentTime;
+    const mk=(wt,freq,dur,vol=0.12)=>{
+      const o=actx.createOscillator(); o.type=wt; o.frequency.value=freq;
+      const g=actx.createGain(); g.gain.setValueAtTime(0.0001,now);
+      o.connect(g); g.connect(masterAn);
+      g.gain.linearRampToValueAtTime(vol,now+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001,now+dur);
+      o.start(now); o.stop(now+dur+0.02);
+    };
+    if(type==='click')       mk('sine',    opts.pitch||1000, 0.11);
+    else if(type==='toggle') mk('triangle',opts.pitch||420,  0.20, 0.08);
+    else if(type==='lever')  mk('triangle',160+(opts.value||50)*5, 0.08, 0.06);
+    else if(type==='node'){
+      const o=actx.createOscillator(); o.type='sine'; o.frequency.value=opts.pitch||440;
+      const g=actx.createGain(); g.gain.setValueAtTime(0.0001,now);
+      o.connect(g); g.connect(conv); g.connect(masterAn);
+      g.gain.linearRampToValueAtTime(0.18,now+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,now+0.9);
+      o.start(now); o.stop(now+1);
+    } else if(type==='engage'){
+      const o=actx.createOscillator(); o.type='sawtooth';
+      const fi=actx.createBiquadFilter(); fi.type='lowpass'; fi.frequency.value=200;
+      const g=actx.createGain(); g.gain.setValueAtTime(0.0001,now);
+      o.connect(fi); fi.connect(g); g.connect(masterAn);
+      o.frequency.setValueAtTime(60,now);
+      o.frequency.exponentialRampToValueAtTime(680,now+1.2);
+      g.gain.linearRampToValueAtTime(0.6,now+0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001,now+1.4);
+      o.start(now); o.stop(now+1.4);
+    }
+  },
+};
+masterAn.connect(masterGain);
+// Load the default reverb impulse response at startup so the
+// convolver has a buffer before any sound plays through it.
+conv.buffer=mkImpulse(.8,1.6,false,.5);
+document.addEventListener('click',function r(){if(actx.state==='suspended')actx.resume();document.removeEventListener('click',r);},{once:true});
+
+/* ============================================================
+   UI BINDINGS
+   ============================================================
+   Wires DOM controls to AUD methods. All handlers call
+   actx.resume() defensively before any audio operation.
+
+   LEVER (#lever-knob / #lever-track)
+   • Pointer capture drag: maps Y position within track to 0–100.
+   • On release: GSAP tweens the value ±4 for a spring-settle feel.
+   • Keyboard: ArrowUp/Right +2, ArrowDown/Left −2.
+   • setLV(v) is the single source of truth: updates gauge arc
+     stroke-dashoffset, stability text, all four telemetry readouts
+     (phase, flux, temp, ping), AUD.setFilterCutoff, and meter fill.
+
+   POWER TOGGLE   — AUD.setDronePower, navDot active class
+   PULSE TOGGLE   — AUD.setPulse
+   LFO SHAPE      — AUD.setLfoShape
+   LFO SPEED      — AUD.setLfoSpeed
+   REVERB PRESET  — AUD.setReverb (rebuilds impulse response)
+   PANNER AUTO    — AUD.setPannerAuto (stops previous before setting)
+   ENGAGE BTN     — AUD.ui('engage') + GSAP hue-rotate flash on hero
+   RESET BTN      — Restores all controls to defaults
+   JUMP BTN       — AUD.ui('engage') + smooth scroll to console
+   PREVIEW CARDS  — Short triangle-wave chord on click
+   BIO TOGGLE     — Expands #expanded-bio panel
+   ============================================================ */
+const freqInput=document.getElementById('freqInput');
+const gaugeArc=document.getElementById('gauge-arc');
+const stabilityValue=document.getElementById('stabilityValue');
+const stabilityState=document.getElementById('stabilityState');
+const powerToggle=document.getElementById('powerToggle');
+const pulseToggle=document.getElementById('pulseToggle');
+const eventLog=document.getElementById('eventLog');
+const navDot=document.getElementById('navDot');
+const mcmFill=document.querySelector('#masterControlMeter .fill');
+const levFill=document.querySelector('#leverMeter .fill');
+const pwrFill=document.querySelector('#powerMeter .fill');
+const pulFill=document.querySelector('#pulseMeter .fill');
+const plyFill=document.querySelector('#playMeter .fill');
+function logEv(m){eventLog.innerHTML=`• ${m}<br>`+eventLog.innerHTML;}
+function vib(p=10){try{if(navigator.vibrate)navigator.vibrate(p);}catch(e){}}
+
+/* LEVER */
+(function(){
+  let drag=false;const track=document.getElementById('lever-track');const knob=document.getElementById('lever-knob');
+  knob.addEventListener('pointerdown',e=>{if(actx.state==='suspended')actx.resume();knob.setPointerCapture(e.pointerId);drag=true;AUD.ui('click');vib(8);});
+  window.addEventListener('pointermove',e=>{if(!drag)return;const r=track.getBoundingClientRect();const v=Math.round(Math.max(0,Math.min(1,(r.bottom-e.clientY)/r.height))*100);setLV(v);AUD.ui('lever',{value:v});});
+  window.addEventListener('pointerup',()=>{if(!drag)return;drag=false;const c=Number(freqInput.value);gsap.to({v:c},{v:Math.round(Math.max(0,Math.min(100,c+(Math.random()*8-4)))),duration:.5,onUpdate:function(){setLV(Math.round(this.targets()[0].v));}});vib([10]);});
+  knob.addEventListener('keydown',e=>{let v=Number(freqInput.value);if(e.key==='ArrowUp'||e.key==='ArrowRight')v=Math.min(100,v+2);if(e.key==='ArrowDown'||e.key==='ArrowLeft')v=Math.max(0,v-2);setLV(v);AUD.ui('lever',{value:v});});
+  freqInput.addEventListener('input',e=>setLV(Number(e.target.value)));
+  function setLV(v){v=Math.round(v);freqInput.value=v;knob.setAttribute('aria-valuenow',v);knob.textContent=v;gaugeArc.style.strokeDashoffset=String(2*Math.PI*44*(1-v/100));stabilityValue.textContent=v;stabilityState.textContent=v>80?'Critical':v>50?'Nominal':'Stable';document.getElementById('tele-phase').textContent=(v*.02).toFixed(2);document.getElementById('tele-flux').textContent=(v*.015).toFixed(2);document.getElementById('tele-temp').textContent=`${Math.round(273+v*.1)}K`;document.getElementById('tele-ping').textContent=`${Math.max(10,Math.round(200-v))}ms`;AUD.setFilterCutoff(v);levFill.style.width=v+'%';}
+  setLV(50);
+})();
+
+powerToggle.addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();const s=powerToggle.getAttribute('aria-pressed')==='true';powerToggle.setAttribute('aria-pressed',String(!s));powerToggle.textContent=s?'OFF':'ON';AUD.ui('toggle',{pitch:s?360:480});AUD.setDronePower(!s);document.getElementById('sysState').textContent=!s?'Audio Active':'Dormant';navDot.classList.toggle('active',!s);logEv(`Audio ${!s?'enabled':'disabled'}`);vib(12);pwrFill.style.width=!s?'85%':'6%';});
+pulseToggle.addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();const s=pulseToggle.getAttribute('aria-pressed')==='true';pulseToggle.setAttribute('aria-pressed',String(!s));pulseToggle.textContent=!s?'ON':'OFF';AUD.ui('toggle',{pitch:560});AUD.setPulse(!s);logEv(`Pulse ${!s?'on':'off'}`);vib(8);pulFill.style.width=!s?'68%':'6%';});
+document.getElementById('lfoShape').addEventListener('change',e=>{
+  if(actx.state==='suspended')actx.resume();
+  AUD.setLfoShape(e.target.value);
+  AUD.ui('click',{pitch:1200});
+  logEv(`LFO shape: ${e.target.value}`);
+});
+document.getElementById('lfoSpeed').addEventListener('input',e=>{
+  if(actx.state==='suspended')actx.resume();
+  AUD.setLfoSpeed(Number(e.target.value));
+  logEv(`LFO speed: ${Number(e.target.value).toFixed(2)}Hz`);
+});
+document.getElementById('reverbPreset').addEventListener('change',e=>{
+  if(actx.state==='suspended')actx.resume();
+  AUD.setReverb(e.target.value);
+  AUD.ui('click',{pitch:980});
+  logEv(`Reverb: ${e.target.value}`);
+});
+document.getElementById('pannerAutomation').addEventListener('change',e=>{
+  if(actx.state==='suspended')actx.resume();
+  AUD.setPannerAuto(e.target.value);
+  if(e.target.value!=='off') AUD.ui('click',{pitch:820});
+  logEv(`Panner: ${e.target.value}`);
+});
+document.getElementById('engageBtn').addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();AUD.ui('engage');gsap.fromTo('#hero',{filter:'hue-rotate(0deg)'},{filter:'hue-rotate(72deg)',duration:1,yoyo:true,repeat:1});logEv('Engage — sonic jump');vib([30,20,30]);});
+document.getElementById('resetBtn').addEventListener('click',()=>{AUD.ui('toggle');logEv('Reset');powerToggle.setAttribute('aria-pressed','false');powerToggle.textContent='OFF';pwrFill.style.width='6%';pulseToggle.setAttribute('aria-pressed','false');pulseToggle.textContent='OFF';pulFill.style.width='6%';AUD.setDronePower(false);AUD.setPulse(false);AUD.setPannerAuto('off');document.getElementById('pannerAutomation').value='off';document.getElementById('reverbPreset').value='small';AUD.setReverb('small');navDot.classList.remove('active');gsap.to({v:50},{v:50,duration:.6,onUpdate(){AUD.setFilterCutoff(50);}});});
+document.getElementById('jumpBtn').addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();AUD.ui('engage');document.getElementById('console-section').scrollIntoView({behavior:'smooth'});logEv('Dimensional jump');vib([20,10,20,10,40]);});
+document.querySelectorAll('.preview-trigger').forEach((el,i)=>el.addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();AUD.ui('click',{pitch:900+i*120});logEv('Preview played');vib(6);}));
+document.getElementById('bio-toggle').addEventListener('click',()=>{const b=document.getElementById('expanded-bio');b.classList.toggle('hidden');b.setAttribute('aria-hidden',String(b.classList.contains('hidden')));AUD.ui('toggle');});
+document.getElementById('logBtn').addEventListener('click',()=>{AUD.ui('click',{pitch:880});logEv('Logbook accessed');});
+
+/* ============================================================
+   XY SYNTH PAD  (Enhancement 4)
+   ============================================================
+   A 300×150 canvas that maps 2D pointer position to two
+   simultaneous filter parameters:
+   • X axis (left→right) : filter cutoff frequency 60→7000Hz
+   • Y axis (bottom→top) : filter resonance Q 0.5→18
+
+   This exposes the BiquadFilter.Q parameter that was hardwired
+   to 0.9 previously — the XY pad is the only way to reach it.
+
+   VISUAL LAYERS (drawn every rAF frame)
+   1. Dark fill + subtle grid lines
+   2. Axis labels ("Q↑" / "Q↓")
+   3. Trail history: last 20 pointer positions, fading radially
+   4. Crosshair: dashed lines through current position
+   5. Glow halo + solid core dot at current position
+
+   Pointer capture ensures dragging outside the canvas still
+   updates values smoothly without losing the active state.
+   ============================================================ */
+(function initXYPad(){
+  const canvas=document.getElementById('xy-pad-canvas');
+  const ctx=canvas.getContext('2d');
+  const readout=document.getElementById('xy-readout');
+  let xyX=50,xyY=50,active=false,trails=[];
+
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='rgba(0,0,0,0.4)';ctx.fillRect(0,0,canvas.width,canvas.height);
+    // grid lines
+    ctx.strokeStyle='rgba(255,255,255,0.04)';ctx.lineWidth=.5;
+    for(let x=0;x<canvas.width;x+=30){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,canvas.height);ctx.stroke();}
+    for(let y=0;y<canvas.height;y+=25){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(canvas.width,y);ctx.stroke();}
+    // axis labels
+    ctx.fillStyle='rgba(0,245,228,0.2)';ctx.font='8px monospace';
+    ctx.fillText('Q↑',3,11);ctx.fillText('Q↓',3,canvas.height-3);
+    // trails
+    trails.forEach((t,i)=>{const a=(i/trails.length)*0.35;ctx.fillStyle=`rgba(0,245,228,${a})`;ctx.beginPath();ctx.arc(t.x,t.y,2.5*(i/trails.length),0,Math.PI*2);ctx.fill();});
+    // crosshair
+    const px=(xyX/100)*canvas.width,py=(1-xyY/100)*canvas.height;
+    ctx.strokeStyle='rgba(0,245,228,0.25)';ctx.lineWidth=1;ctx.setLineDash([3,5]);
+    ctx.beginPath();ctx.moveTo(px,0);ctx.lineTo(px,canvas.height);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(0,py);ctx.lineTo(canvas.width,py);ctx.stroke();
+    ctx.setLineDash([]);
+    // dot
+    const rg=ctx.createRadialGradient(px,py,0,px,py,12);rg.addColorStop(0,'rgba(0,245,228,.9)');rg.addColorStop(1,'rgba(0,245,228,0)');
+    ctx.fillStyle=rg;ctx.beginPath();ctx.arc(px,py,12,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#00f5e4';ctx.beginPath();ctx.arc(px,py,3.5,0,Math.PI*2);ctx.fill();
+  }
+  function fromEv(e){const r=canvas.getBoundingClientRect();const cl=e.touches?e.touches[0]:e;xyX=Math.max(0,Math.min(100,((cl.clientX-r.left)/r.width)*100));xyY=Math.max(0,Math.min(100,(1-(cl.clientY-r.top)/r.height)*100));trails.push({x:(xyX/100)*canvas.width,y:(1-xyY/100)*canvas.height});if(trails.length>20)trails.shift();AUD.setXY(xyX,xyY);readout.textContent=`X:${Math.round(xyX)} Y:${Math.round(xyY)}`;}
+  canvas.addEventListener('pointerdown',e=>{if(actx.state==='suspended')actx.resume();active=true;canvas.setPointerCapture(e.pointerId);fromEv(e);});
+  canvas.addEventListener('pointermove',e=>{if(active)fromEv(e);});
+  canvas.addEventListener('pointerup',()=>active=false);
+  (function loop(){requestAnimationFrame(loop);draw();})();
+})();
+
+/* ============================================================
+   VISUAL METERING
+   ============================================================
+   rmsOf(analyserNode) → computes RMS from time-domain buffer:
+     1. getByteTimeDomainData fills a Uint8Array (128 = silence)
+     2. Each sample is normalised: v = (byte − 128) / 128
+     3. RMS = sqrt(mean(v²)), clamped 0–1, scaled ×2.5
+
+   meterLoop() runs every rAF frame and:
+   • Computes lD (drone RMS) and lM (master RMS)
+   • Draws two gradient bar meters (drone: cyan→purple,
+     master: green→pink) onto their respective canvases
+   • Pushes lM to window._setParticleRMS → WebGL vortex alpha
+   • Pushes lM to window._setTrailRMS   → cursor trail size/color
+   • Updates masterControlMeter + playMeter fill widths
+   ============================================================ */
+const dMC=document.getElementById('droneMeter'),mMC=document.getElementById('masterMeter');
+const dMX=dMC.getContext('2d'),mMX=mMC.getContext('2d');
+function rmsOf(an){const b=new Uint8Array(an.fftSize);try{an.getByteTimeDomainData(b);}catch(e){}let s=0;for(let i=0;i<b.length;i++){const v=(b[i]-128)/128;s+=v*v;}return Math.min(1,Math.sqrt(s/b.length)*2.5);}
+(function meterLoop(){
+  requestAnimationFrame(meterLoop);
+  const lD=rmsOf(droneAn),lM=rmsOf(masterAn);
+  if(window._setParticleRMS)window._setParticleRMS(lM);
+  if(window._setTrailRMS)window._setTrailRMS(lM);
+  function bar(cx,c,lv,c1,c2){cx.clearRect(0,0,c.width,c.height);cx.fillStyle='rgba(255,255,255,0.04)';cx.fillRect(0,0,c.width,c.height);const g=cx.createLinearGradient(0,0,c.width,0);g.addColorStop(0,c1);g.addColorStop(1,c2);cx.fillStyle=g;cx.fillRect(0,0,Math.floor(c.width*lv),c.height);}
+  bar(dMX,dMC,lD,'#00f5e4','#c45bff');
+  bar(mMX,mMC,lM,'#4ade80','#f472b6');
+  mcmFill.style.width=Math.round(lM*100)+'%';
+  plyFill.style.width=Math.round(lM*85)+'%';
+})();
+
+/* ============================================================
+   CIRCULAR FFT OSCILLOSCOPE  (Enhancement 3)
+   ============================================================
+   Replaces the original flat bar chart with a polar frequency
+   display. Runs its own rAF loop reading masterAn.
+
+   RENDERING
+   • Background: semi-transparent fill (rgba 2,2,12,0.22) creates
+     motion blur / persistence effect without clearRect.
+   • Inner glow ring: radial gradient at baseR (55px) radius.
+   • Frequency bars: each FFT bin maps to an angle (0→2π).
+     Bar extends from baseR outward, length = v × (maxR − baseR).
+     Hue = 175 + v×110 (teal → magenta with amplitude).
+   • Mirror mode (default ON): maps bins to 0→π then mirrors
+     across the vertical axis for bilateral symmetry.
+   • Toggle: clicking #vis-mirror-btn or the canvas switches
+     mirror on/off, updating button label accordingly.
+   • Center fill: radial gradient gives a soft glowing core.
+   ============================================================ */
+(function initCircVis(){
+  const canvas=document.getElementById('visualizer');
+  const ctx=canvas.getContext('2d');
+  let mirror=true;
+  document.getElementById('vis-mirror-btn').addEventListener('click',function(){mirror=!mirror;this.textContent=`Mirror: ${mirror?'ON':'OFF'}`;});
+  (function loop(){
+    requestAnimationFrame(loop);
+    const W=canvas.width,H=canvas.height,cx=W/2,cy=H/2;
+    ctx.fillStyle='rgba(2,2,12,0.22)';ctx.fillRect(0,0,W,H);
+    const data=new Uint8Array(masterAn.frequencyBinCount);masterAn.getByteFrequencyData(data);
+    const baseR=55,maxR=Math.min(cx,cy)-14;
+    const slices=mirror?Math.floor(data.length/2):data.length;
+    const step=(Math.PI*2)/slices;
+    // inner glow ring
+    const ig=ctx.createRadialGradient(cx,cy,baseR-6,cx,cy,baseR+10);
+    ig.addColorStop(0,'rgba(0,245,228,0)');ig.addColorStop(.5,'rgba(0,245,228,0.07)');ig.addColorStop(1,'rgba(0,245,228,0)');
+    ctx.fillStyle=ig;ctx.beginPath();ctx.arc(cx,cy,baseR+10,0,Math.PI*2);ctx.fill();
+    // frequency bars
+    for(let i=0;i<slices;i++){
+      const v=data[i]/255,r=baseR+v*(maxR-baseR);
+      const a=i*step-Math.PI/2;
+      const hue=175+v*110,alpha=.4+v*.6;
+      ctx.strokeStyle=`hsla(${hue},100%,65%,${alpha})`;ctx.lineWidth=mirror?2:1.5;
+      ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*baseR,cy+Math.sin(a)*baseR);ctx.lineTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r);ctx.stroke();
+      if(mirror){const a2=Math.PI*2-a-Math.PI;ctx.beginPath();ctx.moveTo(cx+Math.cos(a2)*baseR,cy+Math.sin(a2)*baseR);ctx.lineTo(cx+Math.cos(a2)*r,cy+Math.sin(a2)*r);ctx.stroke();}
+    }
+    // center fill
+    const cg=ctx.createRadialGradient(cx,cy,0,cx,cy,baseR);cg.addColorStop(0,'rgba(0,245,228,0.12)');cg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=cg;ctx.beginPath();ctx.arc(cx,cy,baseR,0,Math.PI*2);ctx.fill();
+  })();
+})();
+
+/* ============================================================
+   MUSIC STUDIO
+   ============================================================
+   Three tracks generated entirely via Web Audio API on page load.
+   No audio files are fetched — all content is procedural.
+
+   TRACK GENERATION  gen(duration, type, seed)
+   Uses a seeded LCG (Linear Congruential Generator) for
+   deterministic pseudo-random sample values so tracks sound
+   the same on every load.
+   • 'pad'     — Two detuned sine layers + high shimmer, slow
+                 exponential decay envelope
+   • 'plucked' — Burst of noise every 0.25s + decaying 440Hz sine
+                 simulates a plucked string
+   • 'noise'   — Shaped noise with slow exponential rolloff
+
+   SCHEDULING
+   AudioBufferSourceNode starts from pausedAt offset. On play,
+   startTime = actx.currentTime − pausedAt so the progress rAF
+   loop stays in sync. source.onended fires nextTrack().
+
+   WAVEFORM PREVIEW
+   drawWave() reads the mono channel data, finds min/max per
+   pixel column, and draws vertical lines — a standard peak
+   waveform display scaled to the canvas height.
+
+   ROUTING
+   Player → StereoPanner → Convolver (send) + ReverbDry (bypass)
+   Shares the same reverb as the drone, so reverb preset changes
+   affect the music player too.
+   ============================================================ */
+(function initMusic(){
+  const ppBtn=document.getElementById('playPause'),prevBtn=document.getElementById('prevTrack'),nextBtn=document.getElementById('nextTrack');
+  const nowTitle=document.getElementById('nowTitle'),nowMeta=document.getElementById('nowMeta'),plistEl=document.getElementById('playlist');
+  const seekEl=document.getElementById('seek'),curTimeEl=document.getElementById('curTime'),durTimeEl=document.getElementById('durTime');
+  const volEl=document.getElementById('volume'),waveEl=document.getElementById('wavePreview'),notesEl=document.getElementById('trackNotes');
+  const plist=[];let ci=0,src=null,sPan=null,playing=false,sTime=0,pausedAt=0,dur=0,raf=null;
+  function fmt(s){if(!isFinite(s))return'0:00';s=Math.max(0,Math.floor(s));return`${Math.floor(s/60)}:${(s%60).toString().padStart(2,'0')}`;}
+  async function gen(duration=18,type='pad',seed=1){const sr=actx.sampleRate,len=Math.floor(duration*sr),buf=actx.createBuffer(1,len,sr),ch=buf.getChannelData(0);let x=(seed*9301+49297)%233280;function rnd(){x=(x*1664525+1013904223)%4294967296;return(x/4294967296)*2-1;}for(let i=0;i<len;i++){const t=i/sr;if(type==='pad'){ch[i]=(Math.sin(2*Math.PI*80*t*(1+.002*Math.sin(t*.05)))*.6+.6*Math.sin(2*Math.PI*55*t*(1+.001*Math.cos(t*.03)))*.35+.2*Math.sin(2*Math.PI*220*t*(1+.0015*Math.sin(t*.11)))*.15)*Math.exp(-.00045*i)*(.6+.4*rnd());}else if(type==='plucked'){let v=0;if((i%Math.floor(sr*.25))<10)v+=rnd()*.9;v+=.4*Math.sin(2*Math.PI*440*t)*Math.exp(-t*2);ch[i]=v*.6*(.8+.2*rnd());}else ch[i]=rnd()*.12*Math.exp(-.0002*i);}return buf;}
+  async function prep(){const tm=[{title:'Lumen Wake — Pad',dur:24,type:'pad',notes:'Dark bed with airy shimmer and reverb wash.'},{title:'Glass Tide — Arp',dur:18,type:'plucked',notes:'Pluck textures with automated stereo panning.'},{title:'Ashfall Drift — Ambient',dur:22,type:'noise',notes:'Dusty ambient; granular preview recommended.'}];nowTitle.textContent='Synthesizing…';for(let i=0;i<tm.length;i++){const b=await gen(tm[i].dur,tm[i].type,i+7);plist.push({...tm[i],buffer:b});}buildUI();loadTrack(0,false);}
+  function buildUI(){plistEl.innerHTML='';plist.forEach((t,i)=>{const d=document.createElement('div');d.className='playlist-item'+(i===ci?' active':'');d.innerHTML=`<div><div style="font-size:.85rem;font-weight:600;">${t.title}</div><div class="mono" style="font-size:.62rem;color:var(--muted);">${t.dur}s</div></div><button data-i="${i}" class="btn play-btn sel-t" style="width:34px;height:34px;font-size:.72rem;">▶</button>`;plistEl.appendChild(d);});document.querySelectorAll('.sel-t').forEach(b=>b.addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();AUD.ui('click',{pitch:1200});loadTrack(Number(b.dataset.i),true);}));}
+  function drawWave(buf){const c=waveEl.getContext('2d'),w=waveEl.width,h=waveEl.height;c.clearRect(0,0,w,h);c.fillStyle='rgba(0,0,0,.2)';c.fillRect(0,0,w,h);c.strokeStyle='rgba(0,245,228,.75)';c.lineWidth=1;c.beginPath();const da=buf.getChannelData(0),st=Math.max(1,Math.floor(da.length/w));for(let i=0;i<w;i++){let mn=1,mx=-1;for(let j=0;j<st;j++){const v=da[i*st+j];if(v<mn)mn=v;if(v>mx)mx=v;}c.moveTo(i,(1-(mn+1)/2)*h);c.lineTo(i,(1-(mx+1)/2)*h);}c.stroke();}
+  function stopSrc(){if(src){try{src.stop();}catch(e){}try{src.disconnect();}catch(e){}src=null;}if(sPan){try{sPan.disconnect();}catch(e){}sPan=null;}}
+  function loadTrack(i,auto=false){if(i<0||i>=plist.length)return;stopSrc();ci=i;pausedAt=0;playing=false;const m=plist[i];dur=m.buffer.duration;nowTitle.textContent=m.title;nowMeta.textContent=`${m.dur}s`;notesEl.textContent=m.notes||'';durTimeEl.textContent=fmt(Math.round(dur));curTimeEl.textContent='0:00';seekEl.value=0;drawWave(m.buffer);document.querySelectorAll('.playlist-item').forEach((el,j)=>el.classList.toggle('active',j===i));if(auto)play();}
+  function play(){if(!plist.length)return;if(actx.state==='suspended')actx.resume();src=actx.createBufferSource();src.buffer=plist[ci].buffer;const g=actx.createGain();g.gain.value=1;sPan=actx.createStereoPanner();src.connect(g);g.connect(sPan);sPan.connect(conv);sPan.connect(revDry);src.onended=()=>{if(playing)nextTrack();};src.start(0,pausedAt);sTime=actx.currentTime-pausedAt;playing=true;ppBtn.textContent='⏸';nowTitle.style.color='var(--cyan)';startLoop();AUD.ui('click',{pitch:1100});}
+  function pause(){stopSrc();playing=false;ppBtn.textContent='▶';nowTitle.style.color='';stopLoop();}
+  function nextTrack(){loadTrack((ci+1)%plist.length,true);}
+  function prevTrack(){loadTrack((ci-1+plist.length)%plist.length,true);}
+  function seekTo(s){pausedAt=Math.max(0,Math.min(dur,s));if(playing){stopSrc();play();}else curTimeEl.textContent=fmt(Math.floor(pausedAt));}
+  function startLoop(){if(raf)cancelAnimationFrame(raf);function loop(){const pos=Math.min(dur,actx.currentTime-sTime);curTimeEl.textContent=fmt(Math.floor(pos));seekEl.value=Math.round((pos/dur)*1000);raf=requestAnimationFrame(loop);}loop();}
+  function stopLoop(){if(raf)cancelAnimationFrame(raf);raf=null;}
+  ppBtn.addEventListener('click',()=>playing?pause():play());
+  prevBtn.addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();prevTrack();});
+  nextBtn.addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();nextTrack();});
+  seekEl.addEventListener('input',e=>curTimeEl.textContent=fmt(Math.floor((Number(e.target.value)/1000)*dur)));
+  seekEl.addEventListener('change',e=>seekTo((Number(e.target.value)/1000)*dur));
+  volEl.addEventListener('input',e=>masterGain.gain.setTargetAtTime(Number(e.target.value),actx.currentTime,.01));
+  document.getElementById('playGranular').addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();AUD.playGranular(6,50);AUD.ui('click',{pitch:1200});logEv('Granular texture played');});
+  document.getElementById('buyNow').addEventListener('click',()=>{if(actx.state==='suspended')actx.resume();AUD.ui('click',{pitch:760});openCheckout({title:nowTitle.textContent,amount:29});});
+  prep();
+})();
+
+/* ============================================================
+   GALLERY
+   ============================================================
+   8 photo cards in a responsive CSS grid (4→3→2→1 columns).
+   SVG placeholders are generated inline — each is a 600×800
+   SVG with a unique two-color linear gradient, radial vignette,
+   and a "PLATE N" label. When a user uploads images via the
+   hidden file input, FileReader replaces the placeholder src.
+
+   LIGHTBOX  openLB(index)
+   • Creates overlay + content div, appends to #lightboxRoot.
+   • GSAP fade-in (0.15s). Click outside closes it.
+   • Prev/Next buttons call navLB(±1): GSAP fade-out → remove →
+     openLB(nextIndex). Keyboard: Enter/Space on card opens LB.
+   • "Buy Print" calls openCheckout with the image src.
+   • "Download" is a direct <a download> link to the src data URI.
+   ============================================================ */
+(function initGallery(){
+  const ITEMS=[
+    {title:'Lumen Market Plaza',location:'Nebula Market — Lumen District',caption:'Microglass instruments under neon canopies.'},
+    {title:'Glass Sea Horizon',location:'Dimension V.12',caption:'Light-songs refracting on crystalline tide lines.'},
+    {title:'Ashfall Plate',location:'Ruins of Oru',caption:'Photographic plate with interleaved poetry.'},
+    {title:'Mirror Spires',location:'Council of Mirrors',caption:'Spire reflections folding into impossible geometry.'},
+    {title:'Pulse Cavern',location:'Substratum IX',caption:'Bioluminescent pulses captured as long exposures.'},
+    {title:'Veil Crossing',location:'Threshold V',caption:'A thin veil between two seasons in different realities.'},
+    {title:'Starlit Overpass',location:'Station 9-L',caption:'Transit over the city of suspended lights.'},
+    {title:'Silent Bazaar',location:'Void Market',caption:'Trade stalls made of memory and dust.'}
+  ];
+  const PALETTES=[['#00f5e4','#c45bff'],['#60a5fa','#a78bfa'],['#34d399','#22d3ee'],['#f472b6','#7c3aed'],['#fde68a','#fdba74'],['#60a5fa','#34d399'],['#a78bfa','#22d3ee'],['#f472b6','#fde68a']];
+  function mkSVG(n){const[c1,c2]=PALETTES[n%8];return'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='600' height='800' viewBox='0 0 600 800'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${c1}' stop-opacity='.6'/><stop offset='1' stop-color='${c2}' stop-opacity='.4'/></linearGradient><radialGradient id='r' cx='50%' cy='40%' r='60%'><stop offset='0' stop-color='white' stop-opacity='.07'/><stop offset='1' stop-color='black' stop-opacity='.3'/></radialGradient></defs><rect width='100%' height='100%' fill='#02020c'/><rect width='100%' height='100%' fill='url(#g)'/><rect width='100%' height='100%' fill='url(#r)'/><text x='30' y='760' fill='rgba(255,255,255,0.35)' font-family='monospace' font-size='12' letter-spacing='3'>PLATE ${n+1}</text></svg>`);}
+  const srcs=ITEMS.map((_,i)=>mkSVG(i));
+  const root=document.getElementById('gallery');
+  function render(){root.innerHTML='';ITEMS.forEach((it,i)=>{const c=document.createElement('div');c.className='photo-card';c.tabIndex=0;c.setAttribute('role','listitem');const img=document.createElement('img');img.src=srcs[i];img.alt=`${it.title} — ${it.location}`;img.loading='lazy';const cap=document.createElement('div');cap.className='photo-caption mono';cap.innerHTML=`<strong>${it.title}</strong><small>${it.location}</small>`;c.appendChild(img);c.appendChild(cap);root.appendChild(c);c.addEventListener('click',()=>openLB(i));c.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openLB(i);}});});}
+  render();
+  document.getElementById('uploadImagesBtn').addEventListener('click',()=>document.getElementById('imageUploader').click());
+  document.getElementById('imageUploader').addEventListener('change',e=>{Array.from(e.target.files).slice(0,ITEMS.length).forEach((f,i)=>{const r=new FileReader();r.onload=ev=>{srcs[i]=ev.target.result;render();logEv(`Replaced plate ${i+1}`);};r.readAsDataURL(f);});e.target.value='';});
+
+  const lbRoot=document.getElementById('lightboxRoot');let lbOpen=false,lbIdx=0,lbOv=null;
+  function openLB(i){if(lbOpen)return;lbIdx=i;const it=ITEMS[i];const ov=document.createElement('div');ov.className='lb-overlay';const cnt=document.createElement('div');cnt.className='lb-content';cnt.innerHTML=`<div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px;"><div><div class="mono" style="font-size:.6rem;color:var(--muted);letter-spacing:.15em;text-transform:uppercase;">Memory Plate</div><h3 style="font-family:'Unbounded',sans-serif;font-size:1.35rem;font-weight:900;margin-top:4px;">${it.title}</h3><div class="mono" style="font-size:.68rem;color:var(--muted);margin-top:3px;">${it.location}</div></div><div style="display:flex;gap:7px;flex-shrink:0;"><button id="lbPrev" class="btn" style="padding:9px 13px;">◀</button><button id="lbNext" class="btn" style="padding:9px 13px;">▶</button><button id="lbClose" class="btn" style="padding:9px 13px;">✕</button></div></div><img src="${srcs[i]}" alt="${it.title}" style="width:100%;height:auto;border-radius:10px;display:block;"/><p style="margin-top:14px;color:rgba(226,238,248,0.6);font-size:.86rem;line-height:1.7;">${it.caption}</p><div style="margin-top:14px;display:flex;gap:10px;justify-content:flex-end;"><button id="lbBuy" class="btn btn-primary">Buy Print</button><a class="btn" href="${srcs[i]}" download="${it.title.replace(/\s+/g,'_')}.svg">Download</a></div>`;ov.appendChild(cnt);lbRoot.appendChild(ov);lbOpen=true;lbOv=ov;gsap.fromTo(ov,{opacity:0},{opacity:1,duration:.15,onStart:()=>AUD.ui('click')});cnt.querySelector('#lbClose').addEventListener('click',closeLB);cnt.querySelector('#lbPrev').addEventListener('click',()=>navLB(-1));cnt.querySelector('#lbNext').addEventListener('click',()=>navLB(1));cnt.querySelector('#lbBuy').addEventListener('click',()=>openCheckout({title:it.title,amount:49,image:srcs[i]}));ov.addEventListener('click',e=>{if(e.target===ov)closeLB();});}
+  function closeLB(){if(!lbOpen)return;gsap.to(lbOv,{opacity:0,duration:.12,onComplete:()=>{lbOv.remove();lbOpen=false;lbOv=null;}});}
+  function navLB(d){const nx=(lbIdx+d+ITEMS.length)%ITEMS.length;if(lbOv)gsap.to(lbOv,{opacity:0,duration:.1,onComplete:()=>{lbOv.remove();lbOpen=false;lbOv=null;openLB(nx);}});else openLB(nx);}
+})();
+
+/* ============================================================
+   DIMENSIONAL STAR MAP  (Enhancement 6)
+   ============================================================
+   Pannable canvas graph representing the 8 gallery locations
+   as interconnected dimensional nodes.
+
+   DATA
+   NODES[8]  — id, name, loc, freq (Hz), x/y (0–1 normalized),
+                r (radius), col (hex), visited (bool)
+   EDGES[12] — pairs of node IDs forming the graph topology
+
+   COORDINATE SYSTEM
+   Nodes store normalised 0–1 positions. w2c(nx, ny) converts to
+   canvas pixels: x = nx × canvas.width + panX. This means
+   panning simply shifts panX/panY and all positions follow.
+
+   PAN INTERACTION
+   Pointer down: if within r+8px of a node → visit it.
+   Otherwise → start drag (capture pointer, track delta from
+   dragStart to current, apply to panX/panY).
+
+   VISIT EVENT
+   Sets node.visited = true, plays AUD.ui('node') at the node's
+   freq, shows a tooltip for 2.4s, logs to eventLog.
+
+   RENDERING (per frame, gt+=0.005 time counter)
+   1. Dark fill + 90 procedural background micro-stars
+   2. EDGES: unvisited = faint dashed; visited = solid cyan +
+      animated travel pulse (a small glow dot that traverses
+      the edge at (gt×0.65) % 1 progress)
+   3. NODES: outer glow halo, pulsing ring (sin wave), fill,
+      name + location labels. Visited nodes are brighter.
+   ============================================================ */
+(function initDimMap(){
+  const canvas=document.getElementById('dimmap-canvas');
+  const ctx=canvas.getContext('2d');
+  const tooltip=document.getElementById('map-tooltip');
+
+  function resize(){canvas.width=canvas.parentElement.clientWidth||window.innerWidth;canvas.height=520;}
+  resize();window.addEventListener('resize',resize);
+
+  const NODES=[
+    {id:0,name:'Nebula Market',loc:'Lumen District',freq:440,x:.13,y:.28,r:14,col:'#00f5e4',visited:false},
+    {id:1,name:'Glass Sea',loc:'Dimension V.12',freq:528,x:.34,y:.62,r:12,col:'#c45bff',visited:false},
+    {id:2,name:'Ashfall Archives',loc:'Ruins of Oru',freq:396,x:.54,y:.22,r:16,col:'#f0b429',visited:false},
+    {id:3,name:'Mirror Spires',loc:'Council of Mirrors',freq:660,x:.74,y:.54,r:10,col:'#f472b6',visited:false},
+    {id:4,name:'Pulse Cavern',loc:'Substratum IX',freq:330,x:.24,y:.76,r:13,col:'#4ade80',visited:false},
+    {id:5,name:'Veil Crossing',loc:'Threshold V',freq:594,x:.63,y:.79,r:11,col:'#60a5fa',visited:false},
+    {id:6,name:'Starlit Overpass',loc:'Station 9-L',freq:495,x:.83,y:.18,r:9,col:'#a78bfa',visited:false},
+    {id:7,name:'Silent Bazaar',loc:'Void Market',freq:264,x:.46,y:.44,r:15,col:'#fb923c',visited:false},
+  ];
+  const EDGES=[[0,1],[0,4],[1,2],[1,7],[2,3],[2,6],[3,5],[3,7],[4,5],[5,7],[6,3],[7,0]];
+
+  let panX=0,panY=0,dragging=false,dsx=0,dsy=0,dpx=0,dpy=0,hov=-1,gt=0;
+
+  function w2c(nx,ny){return{x:nx*canvas.width+panX,y:ny*canvas.height+panY};}
+
+  canvas.addEventListener('pointerdown',e=>{
+    const r=canvas.getBoundingClientRect(),wx=e.clientX-r.left,wy=e.clientY-r.top;
+    for(const n of NODES){
+      const p=w2c(n.x,n.y);
+      if(Math.hypot(wx-p.x,wy-p.y)<n.r+8){
+        n.visited=true;
+        if(actx.state==='suspended')actx.resume();
+        AUD.ui('node',{pitch:n.freq});
+        logEv(`Visited: ${n.name}`);
+        tooltip.style.display='block';
+        tooltip.style.left=(wx+14)+'px';tooltip.style.top=(wy-8)+'px';
+        tooltip.innerHTML=`<div style="color:${n.col};font-size:.65rem;letter-spacing:.12em;text-transform:uppercase;">${n.loc}</div><div style="font-weight:700;margin-top:2px;">${n.name}</div><div style="color:var(--muted);font-size:.6rem;margin-top:4px;">Freq: ${n.freq}Hz</div>`;
+        setTimeout(()=>tooltip.style.display='none',2400);
+        return;
+      }
+    }
+    dragging=true;canvas.setPointerCapture(e.pointerId);dsx=e.clientX;dsy=e.clientY;dpx=panX;dpy=panY;
+  });
+  canvas.addEventListener('pointermove',e=>{
+    const r=canvas.getBoundingClientRect(),wx=e.clientX-r.left,wy=e.clientY-r.top;
+    if(dragging){panX=dpx+(e.clientX-dsx);panY=dpy+(e.clientY-dsy);}
+    hov=-1;for(let i=0;i<NODES.length;i++){const p=w2c(NODES[i].x,NODES[i].y);if(Math.hypot(wx-p.x,wy-p.y)<NODES[i].r+10){hov=i;break;}}
+    canvas.style.cursor=hov>=0?'pointer':dragging?'grabbing':'grab';
+  });
+  canvas.addEventListener('pointerup',()=>dragging=false);
+
+  (function loop(){
+    requestAnimationFrame(loop);gt+=.005;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='rgba(2,2,12,.94)';ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    // background micro-stars
+    for(let i=0;i<90;i++){
+      const sx=((Math.sin(i*137.508)*0.5+0.5)*canvas.width+panX*.04)%canvas.width;
+      const sy=((Math.cos(i*73.137)*0.5+0.5)*canvas.height+panY*.04)%canvas.height;
+      const opacity=.05+.1*(Math.sin(i+gt*0.3)*0.5+0.5);
+      ctx.fillStyle=`rgba(255,255,255,${opacity})`;ctx.beginPath();ctx.arc(sx,sy,i%7===0?1.2:.4,0,Math.PI*2);ctx.fill();
+    }
+
+    // edges
+    for(const[a,b]of EDGES){
+      const pa=w2c(NODES[a].x,NODES[a].y),pb=w2c(NODES[b].x,NODES[b].y);
+      const vis=NODES[a].visited&&NODES[b].visited;
+      ctx.strokeStyle=vis?'rgba(0,245,228,0.3)':'rgba(255,255,255,0.055)';ctx.lineWidth=vis?1.5:.5;
+      ctx.setLineDash(vis?[]:[5,9]);ctx.beginPath();ctx.moveTo(pa.x,pa.y);ctx.lineTo(pb.x,pb.y);ctx.stroke();ctx.setLineDash([]);
+      // animated travel pulse on visited edges
+      if(vis){
+        const phase=(gt*.65)%1;
+        const px=pa.x+(pb.x-pa.x)*phase,py=pa.y+(pb.y-pa.y)*phase;
+        const pg=ctx.createRadialGradient(px,py,0,px,py,5);pg.addColorStop(0,'rgba(0,245,228,.85)');pg.addColorStop(1,'rgba(0,245,228,0)');
+        ctx.fillStyle=pg;ctx.beginPath();ctx.arc(px,py,5,0,Math.PI*2);ctx.fill();
+      }
+    }
+
+    // nodes
+    for(let i=0;i<NODES.length;i++){
+      const n=NODES[i],p=w2c(n.x,n.y);
+      const isH=hov===i,pulse=1+Math.sin(gt*1.8+i*.7)*.1;
+      // outer glow
+      const hexR=n.col;
+      const gr=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,n.r*3.5);gr.addColorStop(0,hexR+'28');gr.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.fillStyle=gr;ctx.beginPath();ctx.arc(p.x,p.y,n.r*3.5*pulse,0,Math.PI*2);ctx.fill();
+      // ring
+      ctx.strokeStyle=n.visited?n.col:n.col+'55';ctx.lineWidth=isH?2:1;
+      ctx.beginPath();ctx.arc(p.x,p.y,n.r*(isH?1.35:1)*pulse,0,Math.PI*2);ctx.stroke();
+      // fill
+      ctx.fillStyle=n.visited?n.col+'28':'rgba(2,2,12,.75)';ctx.beginPath();ctx.arc(p.x,p.y,n.r*(isH?1.35:1)*pulse,0,Math.PI*2);ctx.fill();
+      // label
+      ctx.font=`${isH?'600 ':' '}${isH?11:9}px 'Syne Mono',monospace`;
+      ctx.fillStyle=n.visited?n.col:'rgba(255,255,255,0.4)';
+      ctx.fillText(n.name,p.x+n.r+7,p.y+4);
+      ctx.font=`8px 'Syne Mono',monospace`;ctx.fillStyle='rgba(255,255,255,0.2)';
+      ctx.fillText(n.loc,p.x+n.r+7,p.y+14);
+    }
+
+    // legend
+    ctx.fillStyle='rgba(255,255,255,0.08)';ctx.font="8px 'Syne Mono',monospace";
+    ctx.fillText('PAN TO EXPLORE  •  CLICK NODES TO VISIT & HEAR',12,canvas.height-10);
+  })();
+})();
+
+/* ============================================================
+   CHECKOUT MODAL
+   ============================================================
+   Prototype e-commerce modal. Currently simulates an order.
+   To go live: set CHECKOUT_REDIRECT_URL to a Stripe Payment
+   Link or your own checkout endpoint. On proceed, the modal
+   will redirect to:
+     CHECKOUT_REDIRECT_URL?title=...&email=...&qty=...
+
+   USAGE
+   openCheckout({ title, amount, image })
+   Called from:
+   • "Buy Now" button in Music Studio (track title, $29)
+   • "Buy Print" in each gallery lightbox ($49)
+   • "Buy Print" in the gallery lightbox Buy button
+
+   The modal renders an optional image preview, email input,
+   and a styled Proceed button showing the formatted price.
+   Validation requires a valid email (contains '@').
+   ============================================================ */
+function openCheckout({title='Print',amount=29,image=null}={}){
+  const root=document.getElementById('checkoutRoot');root.innerHTML='';
+  const ov=document.createElement('div');ov.className='co-modal';
+  const panel=document.createElement('div');panel.className='co-panel';
+  panel.innerHTML=`<h3 style="font-family:'Unbounded',sans-serif;font-size:1.05rem;font-weight:900;margin-bottom:16px;">Buy — ${title}</h3>${image?`<img src="${image}" style="width:100%;height:auto;border-radius:10px;margin-bottom:14px;display:block;"/>`:''}
+  <div style="margin-bottom:12px;"><span class="mono" style="font-size:.66rem;color:var(--muted);display:block;margin-bottom:5px;">Email</span><input id="coEmail" type="email" placeholder="you@example.com" style="width:100%;background:rgba(0,0,0,0.3);color:var(--text);border:1px solid var(--border);padding:9px 11px;border-radius:8px;font-family:'Syne',sans-serif;"/></div>
+  <div style="display:flex;gap:9px;justify-content:flex-end;"><button id="coCancel" class="btn">Cancel</button><button id="coProceed" class="btn btn-primary">Proceed — $${Number(amount).toFixed(2)}</button></div>
+  <div id="coMsg" style="margin-top:9px;color:var(--cyan);font-family:'Syne Mono',monospace;font-size:.7rem;"></div>`;
+  ov.appendChild(panel);root.appendChild(ov);
+  document.getElementById('coCancel').addEventListener('click',()=>{root.innerHTML='';});
+  document.getElementById('coProceed').addEventListener('click',()=>{const em=document.getElementById('coEmail').value;if(!em||!em.includes('@')){document.getElementById('coMsg').textContent='Valid email required.';return;}AUD.ui('engage');document.getElementById('coMsg').textContent='Order simulated — no URL set.';setTimeout(()=>{root.innerHTML='';alert('Order placed (simulated) → '+em);logEv(`Simulated order: ${title}`);},900);});
+}
+
+/* ============================================================
+   STEP SEQUENCER
+   ============================================================
+   A 4-row × 8-step pattern sequencer with a Web Audio
+   lookahead scheduler — the gold standard for tight timing
+   in browser audio (see Chris Wilson's "A Tale of Two Clocks").
+
+   STATE
+   state[row][step] = { armed: bool, note: string }
+   Notes default to the row's selected scale, 8 per row.
+   Four scales: pentatonic, minor, chromatic, fifths.
+
+   SCHEDULER  (setInterval every 30ms)
+   Looks 100ms (LOOKAHEAD) ahead into audio time. For each
+   step whose scheduled time falls within the lookahead window:
+     • Calls fireNote(row, step, when) for all 4 rows
+     • Advances nextStepTime by stepDuration(step)
+     • stepDuration = base 8th note (60/bpm/2) + swing offset
+       on odd steps (swing × base, range 0–0.4×base)
+
+   fireNote(row, step, when)
+   Creates a fresh OscillatorNode per note (Web Audio best practice
+   — oscillators are cheap and designed for single use):
+     Oscillator → BiquadFilter(lowpass) → EnvGain → Conv + Dry
+   Envelope: 12ms attack, exponential decay to silence.
+   Each row has a different filter cutoff (2400, 3200, 4000, 4800Hz)
+   giving each voice a distinct timbral brightness.
+
+   VISUAL SYNC  (visTick, rAF loop)
+   Reads currentStep (advanced by scheduler). When it changes,
+   updatePlayheadUI() lights step indicators, flashes cells,
+   updates telemetry readouts, redraws the viz strip, logs event.
+
+   VIZ STRIP  drawViz(activeStep)
+   800×60 canvas showing all 8 steps. Armed cells per row are
+   drawn as colour-coded bars (cyan/purple/gold/green per row).
+   Active column gets a bright highlight. Beat markers (steps
+   0,2,4,6) show a bottom stripe for visual meter reference.
+
+   GRID BUILD
+   Built entirely in JS: for each row, a label div with a scale
+   <select> + 8 .seq-cell divs. Cells toggle state[r][s].armed
+   and play a pitch-matched UI sound on click. Scale changes
+   update all note values and cell labels in that row live.
+
+   TRANSPORT
+   Play  — sets playing=true, initialises nextStepTime, starts
+           setInterval scheduler
+   Stop  — clears interval, resets step to -1, clears playhead UI
+   Clear — disarms all cells
+   Random— probabilistic fill (50/40/35/30% per row density)
+   BPM   — ±5 per click, range 60–240, immediate effect
+   ============================================================ */
+(function initSequencer(){
+  /* ---- DATA ---- */
+  const STEPS = 8, ROWS = 4;
+  const SCALES = {
+    pentatonic: ['C3','D3','E3','G3','A3','C4','D4','E4','G4','A4','C5','D5'],
+    minor:      ['A2','B2','C3','D3','E3','F3','G3','A3','B3','C4','D4','E4'],
+    chromatic:  ['C3','C#3','D3','D#3','E3','F3','F#3','G3','G#3','A3','A#3','B3'],
+    fifth:      ['C3','G3','C4','G4','C5','G5','C3','G3'],
+  };
+  const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  function noteToFreq(note) {
+    const m = note.match(/^([A-G]#?)(\d)$/);
+    if (!m) return 220;
+    const semitone = NOTE_NAMES.indexOf(m[1]);
+    const octave = parseInt(m[2]);
+    return 440 * Math.pow(2, (semitone - 9 + (octave - 4) * 12) / 12);
+  }
+
+  // state[row][step] = { armed, note }
+  const state = Array.from({length: ROWS}, (_, r) => {
+    const scale = Object.values(SCALES)[r % Object.keys(SCALES).length];
+    return Array.from({length: STEPS}, (_, s) => ({
+      armed: false,
+      note: scale[s % scale.length]
+    }));
+  });
+
+  const ROW_NAMES = ['Voice A', 'Voice B', 'Voice C', 'Voice D'];
+  const ROW_SCALES = Object.keys(SCALES);
+  let currentScale = ['pentatonic','minor','chromatic','fifth'];
+
+  let bpm = 120, swing = 0, waveform = 'sawtooth';
+  let playing = false, currentStep = -1, schedulerTimer = null;
+  let nextStepTime = 0;
+
+  /* ---- AUDIO helpers ---- */
+  function fireNote(row, step, when) {
+    const cell = state[row][step];
+    if (!cell.armed) return;
+    if (actx.state === 'suspended') actx.resume();
+    const freq = noteToFreq(cell.note);
+    const dur = 60 / bpm * 0.42;
+    const osc = actx.createOscillator();
+    osc.type = waveform;
+    // Schedule oscillator pitch at the precise future `when` time,
+    // matching the lookahead scheduler pattern used by the envelope.
+    // Assigning .value directly would be evaluated at call time, not
+    // at the scheduled audio-time, causing pitch drift under CPU load.
+    osc.frequency.setValueAtTime(freq, when);
+    const env = actx.createGain();
+    env.gain.setValueAtTime(0.001, when);
+    env.gain.linearRampToValueAtTime(0.28, when + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.001, when + dur);
+    const filt = actx.createBiquadFilter();
+    filt.type = 'lowpass';
+    // FIX (line 1771): was `filt.frequency.value = 2400 + row * 800`
+    // Static .value assignment is evaluated immediately at JS-call time,
+    // not at the scheduled audio-clock `when`. Under load the timing
+    // slips relative to the envelope, producing a filter click on attack.
+    // Clamped to 800–18000 Hz (safe sub-Nyquist range for all sample rates).
+    const filtFreq = Math.min(18000, Math.max(800, 2400 + row * 800));
+    filt.frequency.setValueAtTime(filtFreq, when);
+    filt.Q.setValueAtTime(1.2, when);
+    osc.connect(filt); filt.connect(env);
+    env.connect(conv); env.connect(revDry);
+    osc.start(when); osc.stop(when + dur + 0.02);
+  }
+
+  /* ---- SCHEDULER ---- */
+  const LOOKAHEAD = 0.1; // seconds
+  const SCHEDULE_INTERVAL = 30; // ms
+
+  function stepDuration(step) {
+    const base = 60 / bpm / 2; // 8th note
+    const swingOffset = (step % 2 === 1) ? base * swing : 0;
+    return base + swingOffset;
+  }
+
+  function scheduler() {
+    while (nextStepTime < actx.currentTime + LOOKAHEAD) {
+      const step = (currentStep + 1) % STEPS;
+      const when = nextStepTime;
+      // fire all armed rows at this step
+      for (let r = 0; r < ROWS; r++) fireNote(r, step, when);
+      // advance
+      nextStepTime += stepDuration(step);
+      currentStep = step;
+    }
+  }
+
+  /* ---- UI tick (synced to rAF, but derived from audio time) ---- */
+  let visStep = -1;
+  function visTick() {
+    if (!playing) { requestAnimationFrame(visTick); return; }
+    if (currentStep !== visStep) {
+      visStep = currentStep;
+      updatePlayheadUI(visStep);
+    }
+    requestAnimationFrame(visTick);
+  }
+  requestAnimationFrame(visTick);
+
+  function updatePlayheadUI(step) {
+    // step indicators
+    for (let s = 0; s < STEPS; s++) {
+      const ind = document.getElementById('si-' + s);
+      if (ind) ind.classList.toggle('lit', s === step);
+    }
+    // cell flash
+    for (let r = 0; r < ROWS; r++) {
+      for (let s = 0; s < STEPS; s++) {
+        const cell = document.getElementById(`scell-${r}-${s}`);
+        if (cell) cell.classList.toggle('playing', s === step);
+      }
+    }
+    // readout
+    const stepEl = document.getElementById('seq-step-display');
+    const noteEl = document.getElementById('seq-note-display');
+    if (stepEl) stepEl.textContent = step + 1;
+    if (noteEl) {
+      const armed = [];
+      for (let r = 0; r < ROWS; r++) {
+        if (state[r][step].armed) armed.push(state[r][step].note);
+      }
+      noteEl.textContent = armed.length ? armed.join(' ') : '—';
+    }
+    drawViz(step);
+    logEv(`Step ${step + 1}: ${(() => { const a = []; for(let r=0;r<ROWS;r++) if(state[r][step].armed) a.push(state[r][step].note); return a.length ? a.join('+') : 'rest'; })()}`);
+  }
+
+  /* ---- VIZ ---- */
+  const vizCanvas = document.getElementById('seq-viz');
+  const vizCtx = vizCanvas ? vizCanvas.getContext('2d') : null;
+  function drawViz(activeStep) {
+    if (!vizCtx) return;
+    const W = vizCanvas.width, H = vizCanvas.height;
+    vizCtx.clearRect(0, 0, W, H);
+    vizCtx.fillStyle = 'rgba(0,0,0,.2)'; vizCtx.fillRect(0, 0, W, H);
+    const cw = W / STEPS;
+    for (let s = 0; s < STEPS; s++) {
+      const armedRows = [];
+      for (let r = 0; r < ROWS; r++) if (state[r][s].armed) armedRows.push(r);
+      const isActive = s === activeStep;
+      // column bg
+      vizCtx.fillStyle = isActive ? 'rgba(0,245,228,.08)' : 'rgba(255,255,255,.02)';
+      vizCtx.fillRect(s * cw, 0, cw - 2, H);
+      armedRows.forEach((r, i) => {
+        const rowH = H / ROWS;
+        const barH = rowH * 0.7;
+        const y = r * rowH + (rowH - barH) / 2;
+        const colors = ['rgba(0,245,228,', 'rgba(196,91,255,', 'rgba(240,180,41,', 'rgba(74,222,128,'];
+        vizCtx.fillStyle = isActive ? colors[r] + '1)' : colors[r] + '.55)';
+        vizCtx.fillRect(s * cw + 2, y, cw - 6, barH);
+      });
+      // beat marker
+      if (s % 2 === 0) {
+        vizCtx.fillStyle = 'rgba(255,255,255,.07)';
+        vizCtx.fillRect(s * cw, H - 3, cw - 2, 3);
+      }
+    }
+  }
+  drawViz(-1);
+
+  /* ---- BUILD GRID ---- */
+  const gridWrap = document.getElementById('seq-grid-wrap');
+  if (gridWrap) {
+    for (let r = 0; r < ROWS; r++) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:grid;grid-template-columns:112px repeat(8,1fr);gap:8px;align-items:center;';
+
+      // row label + pitch selector
+      const label = document.createElement('div');
+      label.className = 'seq-row-label';
+      const nameSpan = document.createElement('div');
+      nameSpan.textContent = ROW_NAMES[r];
+      nameSpan.style.cssText = 'font-size:.6rem;color:rgba(226,238,248,.7);';
+      const sel = document.createElement('select');
+      sel.className = 'seq-pitch-sel';
+      sel.dataset.row = r;
+      ROW_SCALES.forEach(sc => {
+        const opt = document.createElement('option');
+        opt.value = sc; opt.textContent = sc;
+        if (sc === currentScale[r]) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', e => {
+        const row2 = parseInt(e.target.dataset.row);
+        currentScale[row2] = e.target.value;
+        const scale = SCALES[e.target.value];
+        for (let s = 0; s < STEPS; s++) {
+          state[row2][s].note = scale[s % scale.length];
+          const lbl = document.getElementById(`slbl-${row2}-${s}`);
+          if (lbl) lbl.textContent = state[row2][s].note;
+        }
+        AUD.ui('click', {pitch: 880});
+      });
+      label.appendChild(nameSpan);
+      label.appendChild(sel);
+      row.appendChild(label);
+
+      // cells
+      for (let s = 0; s < STEPS; s++) {
+        const cell = document.createElement('div');
+        cell.className = 'seq-cell';
+        cell.id = `scell-${r}-${s}`;
+        cell.tabIndex = 0;
+        cell.setAttribute('role', 'checkbox');
+        cell.setAttribute('aria-label', `Row ${r+1} step ${s+1}`);
+        const lbl = document.createElement('div');
+        lbl.className = 'seq-cell-label';
+        lbl.id = `slbl-${r}-${s}`;
+        lbl.textContent = state[r][s].note;
+        cell.appendChild(lbl);
+        cell.addEventListener('click', () => {
+          state[r][s].armed = !state[r][s].armed;
+          cell.classList.toggle('armed', state[r][s].armed);
+          cell.setAttribute('aria-checked', String(state[r][s].armed));
+          AUD.ui('click', {pitch: noteToFreq(state[r][s].note)});
+          drawViz(visStep);
+        });
+        cell.addEventListener('keydown', e => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cell.click(); }
+        });
+        row.appendChild(cell);
+      }
+      gridWrap.appendChild(row);
+    }
+  }
+
+  /* ---- TRANSPORT BUTTONS ---- */
+  const playBtn = document.getElementById('seq-play');
+  const stopBtn = document.getElementById('seq-stop');
+
+  function startSeq() {
+    if (playing) return;
+    if (actx.state === 'suspended') actx.resume();
+    playing = true;
+    currentStep = -1;
+    nextStepTime = actx.currentTime + 0.05;
+    schedulerTimer = setInterval(scheduler, SCHEDULE_INTERVAL);
+    playBtn && playBtn.classList.add('play-active');
+    logEv('Sequencer started');
+    AUD.ui('toggle', {pitch: 660});
+  }
+
+  function stopSeq() {
+    if (!playing) return;
+    playing = false;
+    clearInterval(schedulerTimer);
+    schedulerTimer = null;
+    currentStep = -1; visStep = -1;
+    playBtn && playBtn.classList.remove('play-active');
+    // clear playhead
+    for (let s = 0; s < STEPS; s++) {
+      const ind = document.getElementById('si-' + s);
+      if (ind) ind.classList.remove('lit');
+    }
+    for (let r = 0; r < ROWS; r++)
+      for (let s = 0; s < STEPS; s++) {
+        const cell = document.getElementById(`scell-${r}-${s}`);
+        if (cell) cell.classList.remove('playing');
+      }
+    const stepEl = document.getElementById('seq-step-display');
+    const noteEl = document.getElementById('seq-note-display');
+    if (stepEl) stepEl.textContent = '—';
+    if (noteEl) noteEl.textContent = '—';
+    drawViz(-1);
+    logEv('Sequencer stopped');
+    AUD.ui('toggle', {pitch: 360});
+  }
+
+  playBtn && playBtn.addEventListener('click', startSeq);
+  stopBtn && stopBtn.addEventListener('click', stopSeq);
+
+  document.getElementById('seq-clear') && document.getElementById('seq-clear').addEventListener('click', () => {
+    for (let r = 0; r < ROWS; r++)
+      for (let s = 0; s < STEPS; s++) {
+        state[r][s].armed = false;
+        const cell = document.getElementById(`scell-${r}-${s}`);
+        if (cell) { cell.classList.remove('armed'); cell.setAttribute('aria-checked','false'); }
+      }
+    drawViz(visStep);
+    AUD.ui('click', {pitch: 440});
+    logEv('Sequencer cleared');
+  });
+
+  document.getElementById('seq-random') && document.getElementById('seq-random').addEventListener('click', () => {
+    for (let r = 0; r < ROWS; r++)
+      for (let s = 0; s < STEPS; s++) {
+        const densities = [0.5, 0.4, 0.35, 0.3];
+        state[r][s].armed = Math.random() < densities[r];
+        const cell = document.getElementById(`scell-${r}-${s}`);
+        if (cell) { cell.classList.toggle('armed', state[r][s].armed); cell.setAttribute('aria-checked', String(state[r][s].armed)); }
+      }
+    drawViz(visStep);
+    AUD.ui('engage');
+    logEv('Sequencer randomized');
+  });
+
+  /* ---- BPM ---- */
+  const bpmDisplay = document.getElementById('seq-bpm-val');
+  function setBPM(v) {
+    bpm = Math.max(60, Math.min(240, v));
+    if (bpmDisplay) bpmDisplay.textContent = bpm;
+  }
+  document.getElementById('seq-bpm-up') && document.getElementById('seq-bpm-up').addEventListener('click', () => { setBPM(bpm + 5); AUD.ui('click', {pitch: 1100}); });
+  document.getElementById('seq-bpm-dn') && document.getElementById('seq-bpm-dn').addEventListener('click', () => { setBPM(bpm - 5); AUD.ui('click', {pitch: 700}); });
+
+  /* ---- SWING ---- */
+  document.getElementById('seq-swing') && document.getElementById('seq-swing').addEventListener('input', e => { swing = parseFloat(e.target.value); });
+
+  /* ---- WAVEFORM ---- */
+  document.querySelectorAll('.seq-waveform-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.seq-waveform-btn').forEach(b => b.classList.remove('sel'));
+      btn.classList.add('sel');
+      waveform = btn.dataset.wave;
+      AUD.ui('click', {pitch: 960});
+      logEv('Voice: ' + waveform);
+    });
+  });
+
+  /* ---- Add to boot log ---- */
+  logEv('Step sequencer online — 4 rows × 8 steps');
+})();
+
+/* ====
+   MOBILE NAV HAMBURGER
+   ==== */
+(function(){
+  const btn = document.getElementById('nav-hamburger');
+  const menu = document.getElementById('nav-links-menu');
+  if(!btn || !menu) return;
+  btn.addEventListener('click', () => {
+    const open = menu.classList.toggle('open');
+    btn.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', String(open));
+  });
+  // Close on link click
+  menu.querySelectorAll('a').forEach(a => {
+    a.addEventListener('click', () => {
+      menu.classList.remove('open');
+      btn.classList.remove('open');
+      btn.setAttribute('aria-expanded', 'false');
+    });
+  });
+})();
+
+</script>
+</body>
+</html>
